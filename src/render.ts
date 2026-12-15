@@ -21,6 +21,22 @@ function text(c: Ctx, s: string, x: number, y: number, size: number, col: string
   c.fillStyle = col;
   c.fillText(s, Math.round(x), Math.round(y));
 }
+/**
+ * 聖棺的燭火：一圈小火焰，一點耐久一盞，被打一下就熄一盞（從最後一盞開始熄）。
+ * 熄掉的留一個暗點，看得出原本有幾盞。
+ */
+function flameRing(c: Ctx, x: number, y: number, rx: number, ry: number, total: number, alive: number) {
+  const t = performance.now();
+  for (let i = 0; i < total; i++) {
+    const a = -Math.PI / 2 + i * Math.PI * 2 / total;
+    const fx = Math.round(x + Math.cos(a) * rx), fy = Math.round(y + Math.sin(a) * ry);
+    if (i >= alive) { rect(c, fx - 1, fy, 2, 1, '#4a3a22'); continue; }
+    const f = Math.floor(t / 150 + i * 2.3) % 3 === 0 ? 1 : 0; // 輪流跳一下
+    rect(c, fx - 1, fy - 2 - f, 2, 3 + f, '#ffa733');
+    rect(c, fx - 1, fy, 2, 1, '#ffe9a8');
+  }
+}
+
 function disc(c: Ctx, x: number, y: number, r: number, col: string) {
   c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
 }
@@ -308,6 +324,8 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, kx - 1, ky - 6, 2, 10, '#5a4320');
     rect(c, kx - 3, ky - 3, 6, 2, '#5a4320');
   }
+  // 燭火圍著聖棺一圈
+  { const h = !!(G.carry && G.carry.horiz); flameRing(c, kx, ky, h ? 16 : 12, h ? 12 : 16, coffinMax(), Math.max(0, G.run!.coffin)); }
 
   // 敵人
   for (const e of G.enemies) {
@@ -450,10 +468,12 @@ function drawHud(c: Ctx) {
     rect(c, x, y, 8, 7, '#3a1b1e');
     if (v >= 2) rect(c, x, y, 8, 7, '#e5484d'); else if (v === 1) rect(c, x, y, 4, 7, '#e5484d');
   }
-  for (let i = 0; i < coffinMax() / 2; i++) {
-    const x = 6 + i * 8, v = run.coffin - i * 2;
-    rect(c, x, y + 11, 6, 8, '#3a2a14');
-    if (v >= 2) rect(c, x, y + 11, 6, 8, '#ffa733'); else if (v === 1) rect(c, x, y + 15, 6, 4, '#ffa733');
+  // 聖棺的燭火：小十字後面排一列小火焰，一點耐久一盞
+  rect(c, 8, y + 11, 2, 8, '#c9a84a'); rect(c, 6, y + 13, 6, 2, '#c9a84a');
+  for (let i = 0; i < coffinMax(); i++) {
+    const x = 15 + i * 4;
+    if (i < run.coffin) { rect(c, x, y + 12, 2, 5, '#ffa733'); rect(c, x, y + 15, 2, 2, '#ffe9a8'); }
+    else rect(c, x, y + 16, 2, 1, '#5a4320');
   }
   text(c, `深度 ${cur().row + 1}/${run.depth}`, W - 6, y + 4, 9, '#e8e4d8', 'right');
   const sub = G.phase === 'prep' ? `蠟燭 ${run.candles}` : `第 ${Math.max(1, G.waveIdx + 1)}/${G.waves.length} 波　蠟燭 ${run.candles}`;

@@ -651,6 +651,7 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number, push = 0): boolea
 function hurtCoffin(dmg: number) {
   G.run!.coffin -= dmg; addStat('coffinHurt', dmg);
   G.coffinFlash = 0.25; G.shake = Math.max(G.shake, 0.12);
+  { const c = cpos(); addFx('spark', c.x, c.y - 14, 0.3, 9, '#ffb347'); }
   sfx.coffin();
   if (G.run!.coffin <= 0) gameOver('聖棺的燭火熄滅了');
 }
@@ -987,8 +988,11 @@ function updateEnemies(dt: number) {
 
     if (e.st === 'enter') {
       const dx = e.tx - e.x, dy = e.ty - e.y, dist = Math.hypot(dx, dy);
-      if (dist < 3) e.st = 'chase';
-      else step8(e, dx, dy, spd * 1.4, dt);
+      // 從門外走進來：這一段人還在牆的範圍裡，所以直接走、不做障礙判定
+      // （用一般的走法會因為四周都是牆而原地不動）。走太久也直接放行，免得卡在門口
+      e.tm -= dt; // 進場前的等待已經倒數到 0，接著往負的數，當成進場計時
+      if (dist < 3 || e.tm < -2.5) e.st = 'chase';
+      else { const s = Math.min(spd * 1.4 * dt, dist); e.x += dx / dist * s; e.y += dy / dist * s; e.md = snap8(dx, dy); }
       continue;
     }
     if (e.st === 'stun') {
