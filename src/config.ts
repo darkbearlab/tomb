@@ -1,0 +1,86 @@
+// 所有可調的數值集中在這裡。標 [佔位] 的是還沒定案的暫定值。
+
+export const TILE = 16;
+
+const q = new URLSearchParams(location.search);
+const num = (k: string, d: number) => {
+  const v = Number(q.get(k));
+  return q.has(k) && Number.isFinite(v) && v > 0 ? Math.floor(v) : d;
+};
+
+/** 一局的深度（定案 13）。測試可用 ?depth=3 縮短 */
+export const DEPTH = num('depth', 13);
+/** 每一層深度的房間數 [佔位]，第一切片固定 3 */
+export const BREADTH = num('breadth', 3);
+
+export type SizeK = 'S' | 'M' | 'L';
+/** 房間大小：格數（含牆）、點燈要的蠟燭數、生怪基數 [佔位] */
+export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number }> = {
+  S: { w: 9, h: 9, cost: 1, base: 2 },
+  M: { w: 11, h: 12, cost: 2, base: 3 },
+  L: { w: 13, h: 15, cost: 3, base: 4 },
+};
+
+// 生命以「半格」為單位
+export const PLAYER_HP = 10; // 5 顆愛心
+export const COFFIN_HP = 12; // 6 盞燭火
+export const HEAL = 2; // 愛心／燭火道具各補一格
+
+export const PLAYER = {
+  speed: 72,
+  radius: 5,
+  dashSpeed: 270,
+  dashTime: 0.16,
+  dashCd: 0.45,
+  hurtInv: 0.9,
+  bulletTime: 2.2,
+  bulletScale: 0.25,
+};
+
+/** 連段：1、2 普通；3 收尾；4 停頓後的重擊；5 蓄力突刺 */
+export const SWINGS = [
+  null,
+  { dur: 0.22, hit: 0.07, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
+  { dur: 0.22, hit: 0.07, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
+  { dur: 0.34, hit: 0.09, reach: 28, arc: 2.6, dmg: 2, kb: 110 },
+  { dur: 0.42, hit: 0.12, reach: 30, arc: 6.3, dmg: 3, kb: 130 },
+  { dur: 0.3, hit: 0.06, reach: 46, arc: 0.7, dmg: 4, kb: 150 },
+] as const;
+
+export const COMBO = {
+  buffer: 0.13, // 輸入緩衝
+  chain: 0.25, // 揮完後多久內再按算連段
+  delayEnd: 0.6, // 第二下後停頓到這個時間內按 → 重擊
+  cancel: 0.6, // 揮到動作的幾成可以接下一下
+  holdToCharge: 0.3,
+  chargeFull: 0.45,
+};
+
+export const MIRACLE_NEED = 3; // 幾次精準 B 充滿 [佔位]
+export const AURA_R = 56;
+export const AURA_SLOW = 0.7;
+
+export type EType = 'grunt' | 'defiler' | 'spitter';
+export const EDEF: Record<EType, {
+  hp: number; spd: number; r: number; wind: number; rec: number; reach: number; wid: number;
+  dmg: number; thP: number; thC: number; col: string; minDepth: number; weight: number; armor: boolean;
+}> = {
+  // 偏好玩家的近戰
+  grunt: { hp: 3, spd: 38, r: 6, wind: 0.5, rec: 0.6, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false },
+  // 偏好聖棺的重型
+  defiler: { hp: 5, spd: 24, r: 8, wind: 0.8, rec: 0.9, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true },
+  // 遠程，略偏好聖棺
+  spitter: { hp: 2, spd: 30, r: 5, wind: 0.6, rec: 1.2, reach: 0, wid: 0, dmg: 1, thP: 5, thC: 7, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
+};
+
+export const THREAT = { perDmg: 5, decay: 1.5 };
+
+export const WAVE = {
+  gap: 1.8, // 前一波清完到下一波的間隔
+  nativeBonus: 1,
+  nativeDes: 0.1, // 褻瀆對原生波的加成
+  farDes: 0.15, // 褻瀆對援軍波的加成
+  cap: 8,
+};
+
+export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08 };

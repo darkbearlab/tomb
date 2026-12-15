@@ -1,0 +1,346 @@
+import { TILE, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, SWINGS, COMBO, MIRACLE_NEED, AURA_R, EDEF } from './config';
+import { view, DX, DY } from './view';
+import { input, layout, stickState } from './input';
+import { G, cur, dims, doorPos, interactables, COFFIN_R } from './game';
+import { Dir4, desecration } from './map';
+
+type Ctx = CanvasRenderingContext2D;
+const FONT = '-apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+
+function rect(c: Ctx, x: number, y: number, w: number, h: number, col: string) {
+  c.fillStyle = col;
+  c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+function text(c: Ctx, s: string, x: number, y: number, size: number, col: string, align: CanvasTextAlign = 'left') {
+  c.font = `bold ${size}px ${FONT}`;
+  c.textAlign = align; c.textBaseline = 'middle';
+  c.fillStyle = col;
+  c.fillText(s, Math.round(x), Math.round(y));
+}
+function disc(c: Ctx, x: number, y: number, r: number, col: string) {
+  c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+}
+
+/** 房間在畫面上的位置：水平置中，重心放在畫面上方約五分之二以內 */
+function roomOrigin() {
+  const { W, H, safeT } = view;
+  const { rw, rh } = dims();
+  const cy = Math.max(safeT + 22 + rh / 2, Math.round(H * 0.34));
+  return { ox: Math.floor((W - rw) / 2), oy: Math.round(cy - rh / 2), rw, rh };
+}
+
+export function render(c: Ctx) {
+  const { W, H, s } = view;
+  c.setTransform(s, 0, 0, s, 0, 0);
+  c.imageSmoothingEnabled = false;
+  rect(c, 0, 0, W, H, '#0b0a10');
+
+  if (G.screen === 'title' || !G.run) { drawTitle(c); drawControls(c); return; }
+
+  const sh = G.shake > 0 ? 2 : 0;
+  const sx = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
+  const sy = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
+  const o = roomOrigin();
+  c.save();
+  c.translate(o.ox + sx, o.oy + sy);
+  drawRoom(c, o.rw, o.rh, o.ox, o.oy);
+  c.restore();
+
+  if (G.bullet > 0) rect(c, 0, 0, W, H, 'rgba(90,170,255,0.10)');
+  drawHud(c);
+  if (G.banner.t > 0) {
+    const y = o.oy + Math.min(40, o.rh * 0.25);
+    c.globalAlpha = Math.min(1, G.banner.t * 3);
+    rect(c, W / 2 - 46, y - 8, 92, 16, 'rgba(0,0,0,0.6)');
+    text(c, G.banner.s, W / 2, y, 10, '#ffe9a8', 'center');
+    c.globalAlpha = 1;
+  }
+  if (G.phase === 'prep' && G.prompt && G.screen === 'play') {
+    const y = o.oy + o.rh + 12;
+    rect(c, 8, y - 8, W - 16, 16, 'rgba(0,0,0,0.55)');
+    text(c, G.prompt, W / 2, y, 9, '#fff', 'center');
+  }
+  drawControls(c);
+
+  if (G.trans) {
+    const t = G.trans.t;
+    c.globalAlpha = t < 0.25 ? t / 0.25 : 1 - (t - 0.25) / 0.25;
+    rect(c, 0, 0, W, H, '#000');
+    c.globalAlpha = 1;
+  }
+  if (G.flash > 0) { c.globalAlpha = Math.min(0.7, G.flash * 4); rect(c, 0, 0, W, H, '#fff'); c.globalAlpha = 1; }
+
+  if (G.screen === 'pause') overlay(c, '暫停', ['按選單鍵繼續']);
+  else if (G.screen === 'map') drawMap(c);
+  else if (G.screen === 'over') overlay(c, G.overWhy, [`抵達深度 ${cur().row + 1} / ${G.run.depth}`, '', 'A：回到標題']);
+  else if (G.screen === 'win') overlay(c, '棺中的聖人復活了', [`深度 ${G.run.depth} 淨空`, '', 'A：回到標題'], '#ffe9a8');
+}
+
+function drawRoom(c: Ctx, rw: number, rh: number, ox: number, oy: number) {
+  const room = cur();
+  const { W, H } = view;
+  // 房間外的黑暗（全版鋪滿）
+  for (let y = -Math.ceil(oy / TILE) * TILE; y < H - oy; y += TILE)
+    for (let x = -Math.ceil(ox / TILE) * TILE; x < W - ox; x += TILE)
+      if (((x / TILE) + (y / TILE)) & 1) rect(c, x, y, TILE, TILE, '#0f0d15');
+
+  rect(c, 0, 0, rw, rh, room.lit ? '#4a4233' : '#2a2733');
+  const fa = room.lit ? '#6a5f45' : '#3b3846', fb = room.lit ? '#63583f' : '#373442';
+  for (let y = TILE; y < rh - TILE; y += TILE)
+    for (let x = TILE; x < rw - TILE; x += TILE)
+      rect(c, x, y, TILE, TILE, ((x + y) / TILE) & 1 ? fa : fb);
+
+  // 門
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 90);
+  for (const d of Object.keys(room.doors) as Dir4[]) {
+    const p = doorPos(d, rw, rh);
+    const horiz = d === 'n' || d === 's';
+    const w = horiz ? 32 : TILE, h = horiz ? TILE : 32;
+    const to = G.run!.rooms[room.doors[d]!];
+    rect(c, p.x - w / 2, p.y - h / 2, w, h, to.opened ? (to.lit ? '#6a5f45' : '#17151d') : '#6b4a2a');
+    if (!to.opened) rect(c, p.x - 2, p.y - 2, 4, 4, '#c9a84a');
+    const warn = G.warn.find(x => x.door === d);
+    if (warn) {
+      // 下一波要從這扇門進來：門框發紅，越多越亮
+      c.globalAlpha = (0.35 + 0.65 * pulse) * Math.min(1, 0.45 + warn.n * 0.1);
+      rect(c, p.x - w / 2 - 2, p.y - h / 2 - 2, w + 4, h + 4, '#ff3b30');
+      c.globalAlpha = 1;
+      rect(c, p.x - w / 2 + 2, p.y - h / 2 + 2, w - 4, h - 4, '#17151d');
+    }
+  }
+
+  // 聖棺光環
+  disc(c, rw / 2, rh / 2, AURA_R, 'rgba(255,220,140,0.07)');
+  c.strokeStyle = 'rgba(255,220,140,0.22)'; c.lineWidth = 1;
+  c.beginPath(); c.arc(rw / 2, rh / 2, AURA_R, 0, Math.PI * 2); c.stroke();
+
+  // 燈台
+  rect(c, TILE * 1.75 - 5, TILE * 1.75 - 5, 10, 10, '#55504a');
+  if (room.lit) { rect(c, TILE * 1.75 - 3, TILE * 1.75 - 9, 6, 7, '#ffb347'); rect(c, TILE * 1.75 - 1, TILE * 1.75 - 7, 2, 4, '#fff3c4'); }
+  else rect(c, TILE * 1.75 - 3, TILE * 1.75 - 3, 6, 6, '#2a2733');
+
+  // 地上的道具（整備階段才亮起來）
+  const dim = G.phase !== 'prep';
+  c.globalAlpha = dim ? 0.45 : 1;
+  for (const it of room.items) {
+    if (it.t === 'candle') { rect(c, it.x - 2, it.y - 3, 4, 7, '#f1ead8'); rect(c, it.x - 1, it.y - 6, 2, 3, '#ffb347'); }
+    else if (it.t === 'heart') { rect(c, it.x - 4, it.y - 3, 8, 5, '#e5484d'); rect(c, it.x - 2, it.y + 2, 4, 2, '#e5484d'); }
+    else { rect(c, it.x - 3, it.y - 2, 6, 6, '#ff8a2a'); rect(c, it.x - 1, it.y - 5, 2, 4, '#ffd27a'); }
+  }
+  c.globalAlpha = 1;
+
+  // 敵人的攻擊預告（最多八個方向）
+  for (const e of G.enemies) {
+    if (e.st !== 'windup') continue;
+    const d = EDEF[e.t];
+    const k = 1 - e.tm / d.wind;
+    c.save();
+    c.translate(e.x, e.y); c.rotate(e.dir * Math.PI / 4);
+    if (e.t === 'spitter') { c.fillStyle = `rgba(255,80,60,${0.15 + 0.3 * k})`; c.fillRect(0, -1.5, 140, 3); }
+    else {
+      c.fillStyle = `rgba(255,80,60,${0.18 + 0.4 * k})`; c.fillRect(0, -d.wid / 2, d.reach, d.wid);
+      c.fillStyle = 'rgba(255,230,200,0.6)'; c.fillRect(0, -d.wid / 2, d.reach * k, d.wid);
+    }
+    c.restore();
+  }
+
+  // 聖棺
+  const cf = G.coffinFlash > 0;
+  rect(c, rw / 2 - 7, rh / 2 - 11, 14, 22, cf ? '#fff' : '#8a6a3a');
+  rect(c, rw / 2 - 5, rh / 2 - 9, 10, 18, cf ? '#fff' : '#c9a84a');
+  rect(c, rw / 2 - 1, rh / 2 - 6, 2, 10, '#5a4320');
+  rect(c, rw / 2 - 3, rh / 2 - 3, 6, 2, '#5a4320');
+
+  // 敵人
+  for (const e of G.enemies) {
+    if (e.st === 'wait') continue;
+    const d = EDEF[e.t];
+    if (e.st === 'spawn') {
+      const k = 1 - e.tm / 0.8;
+      c.strokeStyle = d.col; c.lineWidth = 1;
+      c.strokeRect(Math.round(e.x - d.r) + 0.5, Math.round(e.y - d.r) + 0.5, d.r * 2 - 1, d.r * 2 - 1);
+      rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
+      continue;
+    }
+    rect(c, e.x - d.r, e.y - d.r, d.r * 2, d.r * 2, e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : d.col);
+    // 目前盯著誰：白點＝玩家，金點＝聖棺
+    rect(c, e.x - 1, e.y - d.r - 3, 2, 2, e.thP >= e.thC ? '#fff' : '#ffcf5a');
+  }
+
+  // 玩家
+  const p = G.p;
+  const blink = p.inv > 0 && p.st !== 'dash' && Math.floor(performance.now() / 60) % 2 === 0;
+  if (p.st === 'swing') {
+    const sw = SWINGS[p.step]!;
+    const k = p.t / sw.dur;
+    const a = p.dir * Math.PI / 4;
+    c.fillStyle = `rgba(255,255,255,${0.5 * (1 - k)})`;
+    c.beginPath(); c.moveTo(p.x, p.y);
+    if (sw.arc >= 6) c.arc(p.x, p.y, sw.reach, 0, Math.PI * 2);
+    else c.arc(p.x, p.y, sw.reach, a - sw.arc / 2, a + sw.arc / 2);
+    c.closePath(); c.fill();
+  }
+  if (p.st === 'dash') {
+    rect(c, p.x - 5 - DX[p.ddir] * 10, p.y - 6 - DY[p.ddir] * 10, 10, 12, 'rgba(120,200,255,0.35)');
+    rect(c, p.x - 5 - DX[p.ddir] * 20, p.y - 6 - DY[p.ddir] * 20, 10, 12, 'rgba(120,200,255,0.18)');
+  }
+  if (!blink) {
+    const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : '#4a8fe0';
+    rect(c, p.x - 5, p.y - 6, 10, 12, col);
+    rect(c, p.x + DX[p.dir] * 5 - 1.5, p.y + DY[p.dir] * 5 - 1.5, 3, 3, '#fff3c4');
+  }
+  if (p.st === 'charge') {
+    const k = Math.min(1, p.chargeT / COMBO.chargeFull);
+    rect(c, p.x - 6, p.y - 11, 12, 2, '#222');
+    rect(c, p.x - 6, p.y - 11, 12 * k, 2, k >= 1 ? '#fff' : '#ffb347');
+  }
+
+  for (const b of G.projs) { rect(c, b.x - 2, b.y - 2, 4, 4, '#9cff8a'); rect(c, b.x - 1, b.y - 1, 2, 2, '#fff'); }
+
+  for (const f of G.fx) {
+    const k = f.t / f.life;
+    c.globalAlpha = 1 - k;
+    if (f.k === 'ring') { c.strokeStyle = f.col; c.lineWidth = 2; c.beginPath(); c.arc(f.x, f.y, f.r * k, 0, Math.PI * 2); c.stroke(); }
+    else if (f.k === 'spark') rect(c, f.x - f.r / 2, f.y - f.r / 2, f.r, f.r, f.col);
+    else { c.save(); c.translate(f.x, f.y); c.rotate(f.dir * Math.PI / 4); c.fillStyle = f.col; c.fillRect(-f.r, -3, f.r * 2, 6); c.restore(); }
+    c.globalAlpha = 1;
+  }
+
+  // 整備階段：標出可以互動的地方
+  if (G.phase === 'prep') {
+    const bob = Math.round(Math.sin(performance.now() / 200) * 1.5);
+    for (const it of interactables()) rect(c, it.x - 1, it.y - 14 + bob, 3, 3, '#ffe9a8');
+  }
+  void COFFIN_R;
+}
+
+function drawHud(c: Ctx) {
+  const run = G.run!;
+  const { W, safeT } = view;
+  const y = safeT + 6;
+  rect(c, 0, 0, W, y + 22, 'rgba(0,0,0,0.35)');
+  for (let i = 0; i < PLAYER_HP / 2; i++) {
+    const x = 6 + i * 10, v = run.hp - i * 2;
+    rect(c, x, y, 8, 7, '#3a1b1e');
+    if (v >= 2) rect(c, x, y, 8, 7, '#e5484d'); else if (v === 1) rect(c, x, y, 4, 7, '#e5484d');
+  }
+  for (let i = 0; i < COFFIN_HP / 2; i++) {
+    const x = 6 + i * 8, v = run.coffin - i * 2;
+    rect(c, x, y + 11, 6, 8, '#3a2a14');
+    if (v >= 2) rect(c, x, y + 11, 6, 8, '#ffa733'); else if (v === 1) rect(c, x, y + 15, 6, 4, '#ffa733');
+  }
+  text(c, `深度 ${cur().row + 1}/${run.depth}`, W - 6, y + 4, 9, '#e8e4d8', 'right');
+  const sub = G.phase === 'prep' ? `蠟燭 ${run.candles}` : `第 ${Math.max(1, G.waveIdx + 1)}/${G.waves.length} 波　蠟燭 ${run.candles}`;
+  text(c, sub, W - 6, y + 15, 9, '#ffcf5a', 'right');
+}
+
+function drawControls(c: Ctx) {
+  const L = layout();
+  const sd = input.dir >= 0 ? input.dir : stickState();
+  disc(c, L.pad.x, L.pad.y, L.pad.r, 'rgba(255,255,255,0.08)');
+  for (let i = 0; i < 8; i++) {
+    const on = i === sd;
+    const r = L.pad.r - 9;
+    rect(c, L.pad.x + DX[i] * r - 3, L.pad.y + DY[i] * r - 3, 6, 6, on ? '#fff' : 'rgba(255,255,255,0.25)');
+  }
+  disc(c, L.pad.x + (sd >= 0 ? DX[sd] * 12 : 0), L.pad.y + (sd >= 0 ? DY[sd] * 12 : 0), 13, 'rgba(255,255,255,0.22)');
+
+  const prep = G.screen === 'play' && G.phase === 'prep';
+  disc(c, L.A.x, L.A.y, L.A.r, input.a ? 'rgba(255,120,120,0.6)' : 'rgba(229,72,77,0.32)');
+  text(c, 'A', L.A.x, L.A.y, 13, '#fff', 'center');
+  disc(c, L.B.x, L.B.y, L.B.r, input.b ? 'rgba(140,200,255,0.6)' : 'rgba(74,143,224,0.32)');
+  text(c, 'B', L.B.x, L.B.y, 13, '#fff', 'center');
+  text(c, prep ? '互動' : '攻擊', L.A.x, L.A.y + L.A.r + 6, 7, 'rgba(255,255,255,0.6)', 'center');
+  text(c, '衝刺', L.B.x, L.B.y + L.B.r + 6, 7, 'rgba(255,255,255,0.6)', 'center');
+
+  // 神蹟充能
+  if (G.run && G.screen !== 'title') {
+    const full = G.run.charge >= MIRACLE_NEED;
+    const mx = (L.A.x + L.B.x) / 2 - 12, my = L.B.y - L.B.r - 22;
+    for (let i = 0; i < MIRACLE_NEED; i++)
+      rect(c, mx + i * 8 - (MIRACLE_NEED * 8) / 2, my, 6, 6, i < G.run.charge ? '#ffe9a8' : 'rgba(255,255,255,0.18)');
+    if (full && Math.floor(performance.now() / 300) % 2 === 0)
+      text(c, 'A+B 神蹟', mx, my - 8, 7, '#ffe9a8', 'center');
+  }
+
+  for (const [b, label] of [[L.sel, prep ? '地圖' : '暫停'], [L.sta, '暫停']] as const) {
+    rect(c, b.x - b.w / 2, b.y - b.h / 2, b.w, b.h, 'rgba(255,255,255,0.16)');
+    text(c, label, b.x, b.y, 7, 'rgba(255,255,255,0.75)', 'center');
+  }
+  void PLAYER;
+}
+
+function overlay(c: Ctx, title: string, lines: string[], col = '#fff') {
+  const { W, H } = view;
+  rect(c, 0, 0, W, H, 'rgba(0,0,0,0.72)');
+  const y = Math.round(H * 0.34);
+  text(c, title, W / 2, y, 16, col, 'center');
+  lines.forEach((s, i) => text(c, s, W / 2, y + 26 + i * 14, 10, '#cfc9ba', 'center'));
+}
+
+function drawTitle(c: Ctx) {
+  const { W, H } = view;
+  const y = Math.round(H * 0.3);
+  rect(c, W / 2 - 9, y - 58, 18, 28, '#8a6a3a');
+  rect(c, W / 2 - 7, y - 56, 14, 24, '#c9a84a');
+  rect(c, W / 2 - 1, y - 52, 2, 14, '#5a4320');
+  rect(c, W / 2 - 4, y - 48, 8, 2, '#5a4320');
+  text(c, '聖墓護棺', W / 2, y, 26, '#ffe9a8', 'center');
+  text(c, '原型 v0.1', W / 2, y + 22, 9, '#8f897a', 'center');
+  if (G.hasSave) {
+    text(c, 'A：繼續上次的進度', W / 2, y + 56, 11, '#fff', 'center');
+    text(c, 'B：重新開始', W / 2, y + 74, 11, '#cfc9ba', 'center');
+  } else if (Math.floor(performance.now() / 500) % 2 === 0) {
+    text(c, '按 A 開始', W / 2, y + 60, 12, '#fff', 'center');
+  }
+}
+
+function drawMap(c: Ctx) {
+  const run = G.run!;
+  const { W, H, safeT } = view;
+  rect(c, 0, 0, W, H, 'rgba(0,0,0,0.88)');
+  text(c, '地圖', W / 2, safeT + 14, 13, '#ffe9a8', 'center');
+  text(c, `褻瀆 ${desecration(run).toFixed(1)}　蠟燭 ${run.candles}`, W / 2, safeT + 30, 9, '#cfc9ba', 'center');
+
+  const top = safeT + 44;
+  const ch = Math.min(22, Math.floor((H * 0.62 - top) / run.depth) + 0), cw = 30;
+  const gh = Math.max(8, ch);
+  const x0 = Math.round(W / 2 - (run.breadth * cw) / 2);
+  const cell = (r: { row: number; col: number }) => ({ x: x0 + r.col * cw + cw / 2, y: top + r.row * gh + gh / 2 });
+  const bw = cw - 10, bh = gh - 6;
+
+  // 已知的門：兩端至少有一邊開啟過才畫
+  for (const r of run.rooms) {
+    for (const d of ['e', 's'] as Dir4[]) {
+      const id = r.doors[d];
+      if (id === undefined) continue;
+      const t = run.rooms[id];
+      if (!r.opened && !t.opened) continue;
+      const a = cell(r), b = cell(t);
+      rect(c, Math.min(a.x, b.x) - 1, Math.min(a.y, b.y) - 1, Math.abs(a.x - b.x) + 2, Math.abs(a.y - b.y) + 2, '#6b6680');
+    }
+  }
+  for (const r of run.rooms) {
+    const known = r.opened || Object.values(r.doors).some(id => run.rooms[id].opened);
+    if (!known) continue;
+    const p = cell(r);
+    if (r.opened) {
+      rect(c, p.x - bw / 2, p.y - bh / 2, bw, bh, r.lit ? '#c9a84a' : '#4a4658');
+      const n = SIZES[r.size].cost;
+      if (!r.lit) for (let i = 0; i < n; i++) rect(c, p.x - (n * 4) / 2 + i * 4 + 1, p.y - 1, 2, 3, '#a09a8a');
+    } else {
+      rect(c, p.x - bw / 2, p.y - bh / 2, bw, bh, '#1c1a24');
+      text(c, '?', p.x, p.y, 8, '#6b6680', 'center');
+    }
+    if (r.id === run.cur) {
+      c.strokeStyle = '#fff'; c.lineWidth = 1;
+      c.strokeRect(Math.round(p.x - bw / 2) - 1.5, Math.round(p.y - bh / 2) - 1.5, bw + 3, bh + 3);
+    }
+  }
+  const ly = top + run.depth * gh + 12;
+  rect(c, W / 2 - 86, ly - 3, 8, 6, '#c9a84a'); text(c, '已點亮', W / 2 - 74, ly, 8, '#cfc9ba');
+  rect(c, W / 2 - 30, ly - 3, 8, 6, '#4a4658'); text(c, '未點亮', W / 2 - 18, ly, 8, '#cfc9ba');
+  text(c, '白框＝目前位置', W / 2 + 28, ly, 8, '#cfc9ba');
+  text(c, '未點亮的房間會在每場戰鬥派出援軍', W / 2, ly + 14, 8, '#8f897a', 'center');
+  text(c, '按任一鍵關閉', W / 2, ly + 28, 8, '#8f897a', 'center');
+}

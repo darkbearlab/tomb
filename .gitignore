@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.log
+
+# 設計稿先不放進公開的 repo；要公開的話把下面這行刪掉
+*設計稿*.md

@@ -1,0 +1,631 @@
+import {
+  TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, HEAL, SWINGS, COMBO, MIRACLE_NEED,
+  AURA_R, AURA_SLOW, EDEF, EType, THREAT, WAVE, DROP,
+} from './config';
+import { input } from './input';
+import { sfx } from './audio';
+import { DX, DY, snap8, clamp } from './view';
+import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
+import { saveRun, loadRun, clearRun } from './save';
+
+export type Screen = 'title' | 'play' | 'pause' | 'map' | 'over' | 'win';
+export type Phase = 'intro' | 'combat' | 'prep';
+type PState = 'idle' | 'swing' | 'dash' | 'charge';
+type EState = 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun';
+
+export interface Enemy {
+  t: EType; x: number; y: number; hp: number; st: EState; tm: number; dir: number;
+  thP: number; thC: number; tx: number; ty: number; kx: number; ky: number; flash: number; cd: number;
+}
+export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number }
+export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
+export interface Wave { dist: number; groups: { door: Dir4 | null; types: EType[] }[] }
+export interface Interactable { kind: 'brazier' | 'door'; x: number; y: number; dir?: Dir4 }
+
+export const COFFIN_R = 11;
+
+export const G = {
+  screen: 'title' as Screen,
+  run: null as Run | null,
+  phase: 'prep' as Phase,
+  now: 0, hitstop: 0, bullet: 0, flash: 0, shake: 0, coffinFlash: 0,
+  p: {
+    x: 0, y: 0, dir: 2, st: 'idle' as PState, t: 0, step: 0, endAt: -9, buf: 0, hitDone: false,
+    inv: 0, dashCd: 0, ddir: 0, precise: false, holdT: 0, chargeT: 0, cued: false, cueT: 0,
+  },
+  enemies: [] as Enemy[], projs: [] as Proj[], fx: [] as Fx[],
+  waves: [] as Wave[], waveIdx: -1, gap: 0, gapOn: false, introT: 0,
+  warn: [] as { door: Dir4; n: number }[],
+  banner: { s: '', t: 0 },
+  prompt: '',
+  trans: null as null | { t: number; to: number; via: Dir4; done: boolean },
+  overWhy: '', endT: 0,
+  hasSave: loadRun() !== null,
+};
+
+export const cur = (): Room => G.run!.rooms[G.run!.cur];
+export const dims = () => roomPx(cur());
+
+export function doorPos(dir: Dir4, rw: number, rh: number) {
+  switch (dir) {
+    case 'n': return { x: rw / 2, y: TILE / 2 };
+    case 's': return { x: rw / 2, y: rh - TILE / 2 };
+    case 'w': return { x: TILE / 2, y: rh / 2 };
+    default: return { x: rw - TILE / 2, y: rh / 2 };
+  }
+}
+const INWARD: Record<Dir4, [number, number]> = { n: [0, 1], s: [0, -1], w: [1, 0], e: [-1, 0] };
+
+export function interactables(): Interactable[] {
+  const room = cur();
+  const { rw, rh } = dims();
+  const out: Interactable[] = [];
+  if (!room.lit) out.push({ kind: 'brazier', x: TILE * 1.75, y: TILE * 1.75 });
+  for (const d of Object.keys(room.doors) as Dir4[]) {
+    const p = doorPos(d, rw, rh);
+    out.push({ kind: 'door', x: p.x + INWARD[d][0] * 10, y: p.y + INWARD[d][1] * 10, dir: d });
+  }
+  return out;
+}
+
+const banner = (s: string, t = 1.4) => { G.banner.s = s; G.banner.t = t; };
+const addFx = (k: Fx['k'], x: number, y: number, life: number, r = 8, col = '#fff', dir = 0) =>
+  G.fx.push({ k, x, y, t: 0, life, dir, r, col });
+
+// ───────────── 開局、讀檔、換房間 ─────────────
+
+function resetRoomState() {
+  G.enemies = []; G.projs = []; G.fx = []; G.warn = [];
+  G.bullet = 0; G.hitstop = 0; G.gapOn = false; G.prompt = '';
+  const p = G.p;
+  p.st = 'idle'; p.step = 0; p.buf = 0; p.inv = 0; p.dashCd = 0; p.holdT = 0; p.endAt = -9;
+}
+
+function placePlayer(via?: Dir4) {
+  const { rw, rh } = dims();
+  if (via) {
+    const from = OPP[via];
+    const d = doorPos(from, rw, rh);
+    G.p.x = d.x + INWARD[from][0] * 22;
+    G.p.y = d.y + INWARD[from][1] * 22;
+    G.p.dir = snap8(INWARD[from][0], INWARD[from][1]);
+  } else {
+    G.p.x = rw / 2; G.p.y = rh / 2 + 28; G.p.dir = 2;
+  }
+}
+
+export function startNew() {
+  G.run = newRun(DEPTH, BREADTH);
+  G.now = 0;
+  resetRoomState();
+  placePlayer();
+  G.screen = 'play';
+  startCombat();
+}
+
+export function resume() {
+  const r = loadRun();
+  if (!r) { startNew(); return; }
+  G.run = r;
+  G.now = 0;
+  resetRoomState();
+  placePlayer();
+  G.screen = 'play';
+  // 存檔點都在「打完之後」，所以讀回來直接是整備階段
+  if (cur().looted) { G.phase = 'prep'; G.waves = []; G.waveIdx = -1; } else startCombat();
+}
+
+function enterRoom(to: number, via: Dir4) {
+  const run = G.run!;
+  run.cur = to;
+  run.rooms[to].opened = true;
+  resetRoomState();
+  placePlayer(via);
+  startCombat();
+}
+
+// ───────────── 波次 ─────────────
+
+function pickTypes(n: number, depth: number): EType[] {
+  const pool: EType[] = [];
+  for (const t of Object.keys(EDEF) as EType[])
+    if (depth >= EDEF[t].minDepth) for (let i = 0; i < EDEF[t].weight; i++) pool.push(t);
+  return Array.from({ length: n }, () => pool[Math.floor(Math.random() * pool.length)]);
+}
+
+function startCombat() {
+  const run = G.run!;
+  const room = cur();
+  const depth = room.row + 1;
+  const des = desecration(run);
+  const waves: Wave[] = [];
+
+  // 第 0 波：未點亮的房間本身有原生敵人
+  if (!room.lit) {
+    const n = Math.min(WAVE.cap, Math.round((SIZES[room.size].base + WAVE.nativeBonus) * (1 + WAVE.nativeDes * des)));
+    waves.push({ dist: 0, groups: [{ door: null, types: pickTypes(n, depth) }] });
+  }
+  // 之後：其他已開啟未點亮的房間，依距離由近到遠各派一波
+  const dist = roomDistances(run, room.id);
+  const byD = new Map<number, Wave['groups']>();
+  for (const r of run.rooms) {
+    if (!r.opened || r.lit || r.id === room.id) continue;
+    const info = dist.get(r.id);
+    if (!info) continue;
+    const n = Math.min(WAVE.cap, Math.round(SIZES[r.size].base * (1 + WAVE.farDes * des)));
+    if (!byD.has(info.d)) byD.set(info.d, []);
+    byD.get(info.d)!.push({ door: info.first, types: pickTypes(n, depth) });
+  }
+  for (const d of [...byD.keys()].sort((a, b) => a - b)) waves.push({ dist: d, groups: byD.get(d)! });
+
+  G.waves = waves;
+  G.waveIdx = -1;
+  if (!waves.length) {
+    G.phase = 'prep';
+    saveRun(run); G.hasSave = true;
+    banner('這裡很安全');
+    return;
+  }
+  G.phase = 'intro';
+  G.introT = 0.9;
+  setWarn(waves[0]);
+  banner('聖棺安放', 0.9);
+}
+
+function setWarn(w: Wave) {
+  G.warn = w.groups.filter(g => g.door).map(g => ({ door: g.door!, n: g.types.length }));
+  if (G.warn.length) sfx.warn();
+}
+
+function mkEnemy(t: EType, x: number, y: number, st: EState, tm: number, tx = x, ty = y): Enemy {
+  const d = EDEF[t];
+  const depth = cur().row + 1;
+  return {
+    t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0,
+    hp: Math.round(d.hp * (1 + 0.12 * (depth - 1))),
+    thP: d.thP, thC: d.thC,
+  };
+}
+
+function spawnWave(w: Wave) {
+  const { rw, rh } = dims();
+  for (const g of w.groups) {
+    if (!g.door) {
+      for (const t of g.types) {
+        let x = 0, y = 0;
+        for (let i = 0; i < 30; i++) {
+          x = TILE + 8 + Math.random() * (rw - TILE * 2 - 16);
+          y = TILE + 8 + Math.random() * (rh - TILE * 2 - 16);
+          if (Math.hypot(x - rw / 2, y - rh / 2) > 36 && Math.hypot(x - G.p.x, y - G.p.y) > 36) break;
+        }
+        G.enemies.push(mkEnemy(t, x, y, 'spawn', 0.8));
+      }
+    } else {
+      const d = doorPos(g.door, rw, rh);
+      const [ix, iy] = INWARD[g.door];
+      g.types.forEach((t, i) => {
+        const j = (Math.random() - 0.5) * 20;
+        G.enemies.push(mkEnemy(t, d.x, d.y, 'wait', i * 0.4, d.x + ix * 26 + iy * j, d.y + iy * 26 + ix * j));
+      });
+    }
+  }
+}
+
+function genLoot(room: Room) {
+  const { rw, rh } = roomPx(room);
+  const put = (t: Item['t']) => {
+    let x = 0, y = 0;
+    for (let i = 0; i < 30; i++) {
+      x = TILE + 10 + Math.random() * (rw - TILE * 2 - 20);
+      y = TILE + 10 + Math.random() * (rh - TILE * 2 - 20);
+      if (Math.hypot(x - rw / 2, y - rh / 2) > 26) break;
+    }
+    room.items.push({ t, x, y });
+  };
+  const cost = SIZES[room.size].cost;
+  const candles = Math.max(1, cost - (Math.random() < 0.45 ? 1 : 0));
+  for (let i = 0; i < candles; i++) put('candle');
+  if (Math.random() < 0.35) put('heart');
+  if (Math.random() < 0.3) put('flame');
+}
+
+function endCombat() {
+  const run = G.run!;
+  const room = cur();
+  G.phase = 'prep';
+  G.bullet = 0; G.projs = []; G.warn = [];
+  if (!room.looted) { room.looted = true; genLoot(room); }
+  sfx.clear();
+  if (room.row === run.depth - 1) {
+    clearRun(); G.hasSave = false;
+    G.screen = 'win'; G.endT = 0;
+    return;
+  }
+  saveRun(run); G.hasSave = true;
+  banner('淨空');
+}
+
+function gameOver(why: string) {
+  clearRun(); G.hasSave = false;
+  G.overWhy = why; G.screen = 'over'; G.endT = 0;
+  sfx.over();
+}
+
+// ───────────── 傷害 ─────────────
+
+function hurtPlayer(dmg: number, fromX: number, fromY: number): boolean {
+  const p = G.p;
+  if (p.st === 'dash') {
+    // 用衝刺的無敵閃過攻擊 = 精準 B
+    if (!p.precise) {
+      p.precise = true;
+      G.bullet = PLAYER.bulletTime;
+      G.hitstop = 0.09; G.flash = 0.16;
+      G.run!.charge = Math.min(MIRACLE_NEED, G.run!.charge + 1);
+      addFx('ring', p.x, p.y, 0.35, 26, '#9fe8ff');
+      sfx.precise();
+    }
+    p.inv = Math.max(p.inv, 0.3);
+    return false;
+  }
+  if (p.inv > 0) return false;
+  G.run!.hp -= dmg;
+  p.inv = PLAYER.hurtInv;
+  G.shake = 0.2; G.hitstop = 0.06;
+  const d = Math.hypot(p.x - fromX, p.y - fromY) || 1;
+  p.x += (p.x - fromX) / d * 8; p.y += (p.y - fromY) / d * 8;
+  if (p.st !== 'idle') { p.st = 'idle'; p.step = 0; }
+  sfx.hurt();
+  if (G.run!.hp <= 0) gameOver('聖人倒下了');
+  return true;
+}
+
+function hurtCoffin(dmg: number) {
+  G.run!.coffin -= dmg;
+  G.coffinFlash = 0.25; G.shake = Math.max(G.shake, 0.12);
+  sfx.coffin();
+  if (G.run!.coffin <= 0) gameOver('聖棺的燭火熄滅了');
+}
+
+function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, stun = 0.25) {
+  if (e.st === 'wait' || e.st === 'spawn' || e.hp <= 0) return false;
+  e.hp -= dmg;
+  e.flash = 0.12;
+  e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
+  if (!(EDEF[e.t].armor && dmg < 2)) { e.st = 'stun'; e.tm = stun; e.kx = kx * kb; e.ky = ky * kb; }
+  addFx('spark', e.x, e.y, 0.15, 6, '#fff');
+  if (e.hp <= 0) {
+    sfx.kill();
+    addFx('ring', e.x, e.y, 0.25, 12, EDEF[e.t].col);
+    const { rw, rh } = dims();
+    const r = Math.random();
+    const t: Item['t'] | null = r < DROP.heart ? 'heart' : r < DROP.heart + DROP.flame ? 'flame'
+      : r < DROP.heart + DROP.flame + DROP.candle ? 'candle' : null;
+    if (t) cur().items.push({ t, x: clamp(e.x, TILE + 6, rw - TILE - 6), y: clamp(e.y, TILE + 6, rh - TILE - 6) });
+  }
+  return true;
+}
+
+function castMiracle() {
+  G.run!.charge = 0;
+  const p = G.p;
+  p.st = 'idle'; p.step = 0; p.buf = 0;
+  for (const e of G.enemies) {
+    const d = Math.hypot(e.x - p.x, e.y - p.y) || 1;
+    damageEnemy(e, 3, (e.x - p.x) / d, (e.y - p.y) / d, 120, 1.5);
+    if (e.hp > 0 && e.st !== 'wait' && e.st !== 'spawn') { e.st = 'stun'; e.tm = 1.5; }
+  }
+  G.projs = [];
+  G.flash = 0.3; G.hitstop = 0.15; G.shake = 0.3;
+  addFx('ring', p.x, p.y, 0.5, 120, '#ffe9a8');
+  sfx.miracle();
+}
+
+// ───────────── 玩家 ─────────────
+
+function beginSwing(step: number) {
+  const p = G.p;
+  p.st = 'swing'; p.step = step; p.t = 0; p.hitDone = false; p.buf = 0;
+  if (input.dir >= 0) p.dir = input.dir; // 按下 A 的瞬間鎖定方向
+  if (step >= 3) sfx.heavy(); else sfx.swing();
+}
+
+function applySwing(step: number) {
+  const p = G.p;
+  const sw = SWINGS[step]!;
+  const ux = DX[p.dir], uy = DY[p.dir];
+  let hits = 0;
+  for (const e of G.enemies) {
+    const dx = e.x - p.x, dy = e.y - p.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (d > sw.reach + EDEF[e.t].r) continue;
+    if (sw.arc < 6 && d > 8 && Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) > sw.arc / 2) continue;
+    if (damageEnemy(e, sw.dmg, dx / d, dy / d, sw.kb)) hits++;
+  }
+  if (hits) { G.hitstop = step >= 3 ? 0.07 : 0.04; G.shake = Math.max(G.shake, step >= 3 ? 0.12 : 0.05); sfx.hit(); }
+}
+
+function updatePlayer(dt: number) {
+  const p = G.p;
+  const combat = G.phase !== 'prep';
+  const run = G.run!;
+  p.inv -= dt; p.dashCd -= dt; p.buf -= dt; p.cueT -= dt;
+  p.holdT = input.a ? p.holdT + dt : 0;
+
+  if (combat && (input.aP || input.bP) && input.a && input.b
+    && Math.abs(input.aAt - input.bAt) < 0.12 && run.charge >= MIRACLE_NEED) {
+    castMiracle();
+    return;
+  }
+  if (input.bP && p.dashCd <= 0 && p.st !== 'dash') {
+    p.st = 'dash'; p.t = 0; p.step = 0; p.precise = false;
+    p.ddir = input.dir >= 0 ? input.dir : p.dir;
+    p.dir = p.ddir;
+    sfx.dash();
+  }
+  if (combat && input.aP) p.buf = COMBO.buffer;
+
+  let mx = 0, my = 0;
+  if (p.st === 'dash') {
+    p.t += dt;
+    mx = DX[p.ddir] * PLAYER.dashSpeed; my = DY[p.ddir] * PLAYER.dashSpeed;
+    if (p.t >= PLAYER.dashTime) { p.st = 'idle'; p.dashCd = PLAYER.dashCd; p.endAt = -9; }
+  } else if (p.st === 'swing') {
+    const sw = SWINGS[p.step]!;
+    p.t += dt;
+    if (p.t < 0.1) { mx = DX[p.dir] * 40; my = DY[p.dir] * 40; }
+    if (!p.hitDone && p.t >= sw.hit) { p.hitDone = true; applySwing(p.step); }
+    if (p.buf > 0 && p.step < 3 && p.t >= sw.dur * COMBO.cancel) beginSwing(p.step + 1);
+    else if (p.t >= sw.dur) {
+      p.st = 'idle'; p.endAt = G.now; p.cued = false;
+      if (p.step >= 3) p.step = 0;
+    }
+  } else if (p.st === 'charge') {
+    const before = p.chargeT;
+    p.chargeT += dt;
+    if (before < COMBO.chargeFull && p.chargeT >= COMBO.chargeFull) sfx.charged();
+    if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * PLAYER.speed * 0.4; my = DY[p.dir] * PLAYER.speed * 0.4; }
+    if (!input.a) { if (p.chargeT >= COMBO.chargeFull) beginSwing(5); else p.st = 'idle'; }
+  } else {
+    const since = G.now - p.endAt;
+    // 第二下之後過了連段窗口：提示「現在按是重擊」
+    if (p.step === 2 && !p.cued && since > COMBO.chain) { p.cued = true; p.cueT = 0.12; sfx.cue(); }
+    if (p.step > 0 && since > COMBO.delayEnd) p.step = 0;
+    if (combat && p.buf > 0) {
+      let next = 1;
+      if (p.step === 1 && since <= COMBO.chain) next = 2;
+      else if (p.step === 2) next = since <= COMBO.chain ? 3 : 4;
+      beginSwing(next);
+    } else {
+      if (combat && p.holdT >= COMBO.holdToCharge) { p.st = 'charge'; p.chargeT = 0; p.step = 0; }
+      if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * PLAYER.speed; my = DY[p.dir] * PLAYER.speed; }
+    }
+  }
+
+  p.x += mx * dt; p.y += my * dt;
+  const { rw, rh } = dims();
+  const r = PLAYER.radius;
+  p.x = clamp(p.x, TILE + r, rw - TILE - r);
+  p.y = clamp(p.y, TILE + r, rh - TILE - r);
+  pushOut(p, rw / 2, rh / 2, COFFIN_R + r);
+}
+
+function pushOut(o: { x: number; y: number }, cx: number, cy: number, min: number) {
+  const dx = o.x - cx, dy = o.y - cy;
+  const d = Math.hypot(dx, dy);
+  if (d < min) {
+    if (d < 0.01) { o.y = cy + min; return; }
+    o.x = cx + dx / d * min; o.y = cy + dy / d * min;
+  }
+}
+
+// ───────────── 敵人 ─────────────
+
+function strike(e: Enemy) {
+  const d = EDEF[e.t];
+  const { rw, rh } = dims();
+  const dmg = d.dmg + Math.floor(cur().row / 5);
+  const ux = DX[e.dir], uy = DY[e.dir];
+  if (e.t === 'spitter') {
+    G.projs.push({ x: e.x + ux * 6, y: e.y + uy * 6, vx: ux * 90, vy: uy * 90, dmg });
+    return;
+  }
+  const inBox = (tx: number, ty: number, tr: number) => {
+    const rx = tx - e.x, ry = ty - e.y;
+    const along = rx * ux + ry * uy;
+    const perp = Math.abs(rx * uy - ry * ux);
+    return along > -tr && along <= d.reach + tr && perp <= d.wid / 2 + tr;
+  };
+  addFx('slash', e.x + ux * d.reach / 2, e.y + uy * d.reach / 2, 0.12, d.reach / 2, '#ffd0c0', e.dir);
+  if (inBox(G.p.x, G.p.y, PLAYER.radius)) hurtPlayer(dmg, e.x, e.y);
+  if (G.screen === 'play' && inBox(rw / 2, rh / 2, COFFIN_R)) hurtCoffin(dmg);
+}
+
+function updateEnemies(dt: number) {
+  const { rw, rh } = dims();
+  const cx = rw / 2, cy = rh / 2;
+  const p = G.p;
+  for (const e of G.enemies) {
+    const d = EDEF[e.t];
+    e.flash -= dt; e.cd -= dt;
+    if (e.st === 'wait') { e.tm -= dt; if (e.tm <= 0) e.st = 'enter'; continue; }
+    if (e.st === 'spawn') { e.tm -= dt; if (e.tm <= 0) e.st = 'chase'; continue; }
+    const spd = d.spd * (Math.hypot(e.x - cx, e.y - cy) < AURA_R ? AURA_SLOW : 1);
+
+    if (e.st === 'enter') {
+      const dx = e.tx - e.x, dy = e.ty - e.y, dist = Math.hypot(dx, dy);
+      if (dist < 3) e.st = 'chase';
+      else { e.x += dx / dist * spd * 1.4 * dt; e.y += dy / dist * spd * 1.4 * dt; }
+      continue;
+    }
+    if (e.st === 'stun') {
+      e.x += e.kx * dt; e.y += e.ky * dt;
+      const f = Math.pow(0.002, dt); e.kx *= f; e.ky *= f;
+      e.tm -= dt; if (e.tm <= 0) e.st = 'chase';
+    } else if (e.st === 'windup') {
+      e.tm -= dt;
+      if (e.tm <= 0) { strike(e); e.st = 'recover'; e.tm = d.rec; e.cd = 0; }
+    } else if (e.st === 'recover') {
+      e.tm -= dt; if (e.tm <= 0) e.st = 'chase';
+    } else {
+      if (e.thP > d.thP) e.thP = Math.max(d.thP, e.thP - THREAT.decay * dt);
+      const onPlayer = e.thP >= e.thC; // 仇恨高的那邊就是目標
+      const tx = onPlayer ? p.x : cx, ty = onPlayer ? p.y : cy, tr = onPlayer ? PLAYER.radius : COFFIN_R;
+      const dx = tx - e.x, dy = ty - e.y, dist = Math.hypot(dx, dy) || 1;
+      if (e.t === 'spitter') {
+        const ang = Math.atan2(dy, dx);
+        const sn = snap8(dx, dy);
+        const err = Math.atan2(Math.sin(ang - sn * Math.PI / 4), Math.cos(ang - sn * Math.PI / 4));
+        if (dist < 50) { e.x -= dx / dist * spd * dt; e.y -= dy / dist * spd * dt; }
+        else if (dist > 100) { e.x += dx / dist * spd * dt; e.y += dy / dist * spd * dt; }
+        else if (Math.abs(err) > 0.12 && e.cd > -2.5) {
+          // 只能朝八方向射，所以繞著目標橫移到對得上的角度
+          const sgn = err > 0 ? -1 : 1;
+          e.x += Math.sin(ang) * sgn * spd * dt; e.y -= Math.cos(ang) * sgn * spd * dt;
+        } else if (e.cd <= 0) { e.dir = sn; e.st = 'windup'; e.tm = d.wind; }
+      } else if (dist <= d.reach * 0.75 + tr) {
+        e.dir = snap8(dx, dy); e.st = 'windup'; e.tm = d.wind;
+      } else { e.x += dx / dist * spd * dt; e.y += dy / dist * spd * dt; }
+    }
+  }
+
+  const live = G.enemies.filter(e => e.hp > 0);
+  for (let i = 0; i < live.length; i++) {
+    const a = live[i];
+    if (a.st === 'wait') continue;
+    for (let j = i + 1; j < live.length; j++) {
+      const b = live[j];
+      if (b.st === 'wait') continue;
+      const min = EDEF[a.t].r + EDEF[b.t].r;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+      if (d < min && d > 0.01) {
+        const k = (min - d) / 2 / d;
+        a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k;
+      }
+    }
+    if (a.st !== 'enter') {
+      const r = EDEF[a.t].r;
+      a.x = clamp(a.x, TILE + r, rw - TILE - r);
+      a.y = clamp(a.y, TILE + r, rh - TILE - r);
+      pushOut(a, cx, cy, COFFIN_R + r);
+    }
+  }
+  G.enemies = live;
+}
+
+function updateProjs(dt: number) {
+  const { rw, rh } = dims();
+  G.projs = G.projs.filter(b => {
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (b.x < TILE || b.y < TILE || b.x > rw - TILE || b.y > rh - TILE) return false;
+    if (Math.hypot(b.x - rw / 2, b.y - rh / 2) < COFFIN_R + 1) { hurtCoffin(b.dmg); return false; }
+    if (Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) return !hurtPlayer(b.dmg, b.x, b.y);
+    return true;
+  });
+}
+
+// ───────────── 階段流程 ─────────────
+
+function updateFlow(dt: number) {
+  if (G.phase === 'intro') {
+    G.introT -= dt;
+    if (G.introT <= 0) { G.phase = 'combat'; G.waveIdx = 0; G.warn = []; spawnWave(G.waves[0]); }
+  } else if (G.phase === 'combat' && G.enemies.length === 0) {
+    if (G.waveIdx + 1 < G.waves.length) {
+      if (!G.gapOn) { G.gapOn = true; G.gap = WAVE.gap; setWarn(G.waves[G.waveIdx + 1]); banner('援軍接近', 1.2); }
+      G.gap -= dt;
+      if (G.gap <= 0) { G.gapOn = false; G.warn = []; G.waveIdx++; spawnWave(G.waves[G.waveIdx]); }
+    } else endCombat();
+  } else if (G.phase === 'prep') prepTick();
+}
+
+function prepTick() {
+  const run = G.run!;
+  const room = cur();
+  const p = G.p;
+  let changed = false;
+  room.items = room.items.filter(it => {
+    if (Math.hypot(it.x - p.x, it.y - p.y) > 10) return true;
+    if (it.t === 'candle') run.candles++;
+    else if (it.t === 'heart') { if (run.hp >= PLAYER_HP) return true; run.hp = Math.min(PLAYER_HP, run.hp + HEAL); }
+    else { if (run.coffin >= COFFIN_HP) return true; run.coffin = Math.min(COFFIN_HP, run.coffin + HEAL); }
+    sfx.pickup(); changed = true;
+    return false;
+  });
+
+  let best: Interactable | null = null, bd = 22;
+  for (const it of interactables()) {
+    const d = Math.hypot(it.x - p.x, it.y - p.y);
+    if (d < bd) { bd = d; best = it; }
+  }
+  G.prompt = '';
+  if (best) {
+    if (best.kind === 'brazier') {
+      const cost = SIZES[room.size].cost;
+      G.prompt = `A：點燈淨化（蠟燭 ${run.candles}/${cost}）`;
+      if (input.aP) {
+        if (run.candles >= cost) {
+          run.candles -= cost; room.lit = true; changed = true;
+          addFx('ring', best.x, best.y, 0.6, 90, '#ffe9a8');
+          sfx.light(); banner('房間已點亮');
+        } else { sfx.deny(); banner('蠟燭不足'); }
+      }
+    } else {
+      const to = run.rooms[room.doors[best.dir!]!];
+      G.prompt = `A：抬棺前往 深度 ${to.row + 1}${to.opened ? (to.lit ? '（已點亮）' : '（未點亮）') : '（未開啟）'}`;
+      if (input.aP) { G.trans = { t: 0, to: to.id, via: best.dir!, done: false }; sfx.door(); }
+    }
+  }
+  if (changed) saveRun(run);
+}
+
+// ───────────── 主更新 ─────────────
+
+export function update(dt: number) {
+  const g = G;
+  if (g.banner.t > 0) g.banner.t -= dt;
+  if (g.flash > 0) g.flash -= dt;
+
+  if (g.screen === 'title') {
+    if (input.bP && g.hasSave) startNew();
+    else if (input.aP || input.tapP || input.startP) { if (g.hasSave) resume(); else startNew(); }
+    return;
+  }
+  if (g.screen === 'over' || g.screen === 'win') {
+    g.endT += dt;
+    if (g.endT > 0.8 && (input.aP || input.tapP || input.startP)) g.screen = 'title';
+    return;
+  }
+  if (g.screen === 'pause') { if (input.startP || input.selectP) g.screen = 'play'; return; }
+  if (g.screen === 'map') { if (input.startP || input.selectP || input.aP || input.bP) g.screen = 'play'; return; }
+
+  if (g.trans) {
+    g.trans.t += dt;
+    if (!g.trans.done && g.trans.t >= 0.25) { g.trans.done = true; enterRoom(g.trans.to, g.trans.via); }
+    if (g.trans && g.trans.t >= 0.5) g.trans = null;
+    return;
+  }
+  // 戰鬥中兩顆選單鍵都只是暫停；整備階段才看得到地圖
+  if (g.phase === 'prep') {
+    if (input.selectP) { g.screen = 'map'; return; }
+    if (input.startP) { g.screen = 'pause'; return; }
+  } else if (input.startP || input.selectP) { g.screen = 'pause'; return; }
+
+  if (g.shake > 0) g.shake -= dt;
+  if (g.coffinFlash > 0) g.coffinFlash -= dt;
+  if (g.hitstop > 0) { g.hitstop -= dt; return; }
+
+  g.now += dt;
+  const edt = dt * (g.bullet > 0 ? PLAYER.bulletScale : 1);
+  if (g.bullet > 0) g.bullet -= dt;
+
+  updatePlayer(dt);
+  if (g.screen !== 'play') return;
+  updateEnemies(edt);
+  if (g.screen !== 'play') return;
+  updateProjs(edt);
+  if (g.screen !== 'play') return;
+  updateFlow(dt);
+  for (const f of g.fx) f.t += dt;
+  g.fx = g.fx.filter(f => f.t < f.life);
+}

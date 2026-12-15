@@ -1,0 +1,20 @@
+import type { Run } from './map';
+
+const KEY = 'tomb.save.v1';
+
+export function saveRun(run: Run) {
+  try { localStorage.setItem(KEY, JSON.stringify(run)); } catch { /* 無痕模式等情況下存不了，略過 */ }
+}
+
+export function loadRun(): Run | null {
+  try {
+    const s = localStorage.getItem(KEY);
+    if (!s) return null;
+    const r = JSON.parse(s) as Run;
+    return r && r.v === 1 && Array.isArray(r.rooms) ? r : null;
+  } catch { return null; }
+}
+
+export function clearRun() {
+  try { localStorage.removeItem(KEY); } catch { /* 同上 */ }
+}

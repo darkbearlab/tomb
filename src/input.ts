@@ -1,0 +1,136 @@
+import { view } from './view';
+import { unlockAudio } from './audio';
+
+/** aP/bP/aR… 是「這一格剛發生」的邊緣訊號，每格結束由 endFrame 清掉 */
+export const input = {
+  dir: -1, // 八方向，-1 為放開
+  a: false, b: false,
+  aP: false, bP: false, aR: false,
+  startP: false, selectP: false, tapP: false,
+  aAt: 0, bAt: 0, // 按下的時間（秒），用來判斷 A+B 同按
+};
+
+export function layout() {
+  const { W, H, safeB } = view;
+  const by = H - safeB;
+  return {
+    pad: { x: 50, y: by - 84, r: 38 },
+    A: { x: W - 32, y: by - 98, r: 19 },
+    B: { x: W - 76, y: by - 66, r: 19 },
+    sel: { x: W / 2 - 20, y: by - 22, w: 30, h: 10 },
+    sta: { x: W / 2 + 20, y: by - 22, w: 30, h: 10 },
+  };
+}
+
+const DEAD = 7;
+const HYST = 0.14; // 弧度；超過交界這麼多才換方向，避免抖動
+
+function stickDir(dx: number, dy: number, cur: number): number {
+  if (Math.hypot(dx, dy) < DEAD) return -1;
+  const ang = Math.atan2(dy, dx);
+  const idx = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+  if (cur >= 0 && idx !== cur) {
+    const c = cur * Math.PI / 4;
+    const d = Math.atan2(Math.sin(ang - c), Math.cos(ang - c));
+    if (Math.abs(d) < Math.PI / 8 + HYST) return cur;
+  }
+  return idx;
+}
+
+type Role = 'stick' | 'btn' | 'none';
+const ptrs = new Map<number, { role: Role; x: number; y: number }>();
+const keys = new Set<string>();
+let touchDir = -1;
+
+function setA(v: boolean) {
+  if (v && !input.a) { input.aP = true; input.aAt = performance.now() / 1000; }
+  if (!v && input.a) input.aR = true;
+  input.a = v;
+}
+function setB(v: boolean) {
+  if (v && !input.b) { input.bP = true; input.bAt = performance.now() / 1000; }
+  input.b = v;
+}
+
+function keyDir(): number {
+  const l = keys.has('ArrowLeft') || keys.has('KeyA');
+  const r = keys.has('ArrowRight') || keys.has('KeyD');
+  const u = keys.has('ArrowUp') || keys.has('KeyW');
+  const d = keys.has('ArrowDown') || keys.has('KeyS');
+  const x = (r ? 1 : 0) - (l ? 1 : 0);
+  const y = (d ? 1 : 0) - (u ? 1 : 0);
+  if (!x && !y) return -1;
+  return ((Math.round(Math.atan2(y, x) / (Math.PI / 4)) % 8) + 8) % 8;
+}
+
+function recompute() {
+  const L = layout();
+  let sd = -1, a = false, b = false;
+  for (const p of ptrs.values()) {
+    if (p.role === 'stick') sd = stickDir(p.x - L.pad.x, p.y - L.pad.y, touchDir);
+    else if (p.role === 'btn') {
+      const dA = Math.hypot(p.x - L.A.x, p.y - L.A.y);
+      const dB = Math.hypot(p.x - L.B.x, p.y - L.B.y);
+      // 拇指壓在兩顆中間 → 同按（給 A+B 神蹟用）
+      if (Math.abs(dA - dB) < 9) { a = true; b = true; } else if (dA < dB) a = true; else b = true;
+    }
+  }
+  touchDir = sd;
+  input.dir = sd >= 0 ? sd : keyDir();
+  setA(a || keys.has('KeyJ') || keys.has('KeyZ'));
+  setB(b || keys.has('KeyK') || keys.has('KeyX'));
+}
+
+const inRect = (x: number, y: number, r: { x: number; y: number; w: number; h: number }, pad = 7) =>
+  Math.abs(x - r.x) <= r.w / 2 + pad && Math.abs(y - r.y) <= r.h / 2 + pad;
+
+export function initInput(el: HTMLElement) {
+  const pos = (e: PointerEvent) => ({ x: e.clientX * view.dpr / view.s, y: e.clientY * view.dpr / view.s });
+
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    unlockAudio();
+    const { x, y } = pos(e);
+    const L = layout();
+    let role: Role = 'none';
+    if (inRect(x, y, L.sel)) input.selectP = true;
+    else if (inRect(x, y, L.sta)) input.startP = true;
+    else if (y > view.H * 0.5) role = x < view.W * 0.5 ? 'stick' : 'btn';
+    else input.tapP = true;
+    ptrs.set(e.pointerId, { role, x, y });
+    recompute();
+  });
+  el.addEventListener('pointermove', e => {
+    const p = ptrs.get(e.pointerId);
+    if (!p) return;
+    e.preventDefault();
+    const { x, y } = pos(e);
+    p.x = x; p.y = y;
+    recompute();
+  });
+  const up = (e: PointerEvent) => { ptrs.delete(e.pointerId); recompute(); };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+
+  for (const ev of ['contextmenu', 'gesturestart', 'dblclick', 'touchstart', 'touchmove'])
+    document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    unlockAudio();
+    keys.add(e.code);
+    if (e.code === 'Enter') input.startP = true;
+    if (e.code === 'Tab' || e.code === 'KeyM') { input.selectP = true; e.preventDefault(); }
+    if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+    recompute();
+  });
+  window.addEventListener('keyup', e => { keys.delete(e.code); recompute(); });
+  window.addEventListener('blur', () => { keys.clear(); ptrs.clear(); recompute(); });
+}
+
+export function endFrame() {
+  input.aP = input.bP = input.aR = input.startP = input.selectP = input.tapP = false;
+}
+
+/** 目前搖桿被壓的方向（畫按鍵用） */
+export const stickState = () => touchDir;
