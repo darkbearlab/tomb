@@ -36,7 +36,7 @@ export interface Proj { x: number; y: number; vx: number; vy: number; dmg: numbe
 export interface Pool { x: number; y: number; r: number; life: number; tick: number; tt: number; dmg: number; col: string }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
 export interface Wave { dist: number; groups: { door: Dir4 | null; types: EType[] }[] }
-export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic' | 'coffin'; x: number; y: number; dir?: Dir4; item?: Item }
+export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic' | 'coffin'; x: number; y: number; i?: number; dir?: Dir4; item?: Item }
 
 export const COFFIN_R = 11;
 
@@ -161,7 +161,7 @@ export function interactables(): Interactable[] {
   const room = cur();
   const { rw, rh } = dims();
   const out: Interactable[] = [];
-  if (!room.lit) out.push({ kind: 'brazier', ...tileCenter(room.lamp) });
+  room.lamps.forEach((t, i) => { if (!room.lampOn[i]) out.push({ kind: 'brazier', ...tileCenter(t), i }); });
   if (room.font) out.push({ kind: 'font', ...tileCenter(room.fontAt) });
   for (const it of room.items) if (it.t === 'relic') out.push({ kind: 'relic', x: it.x, y: it.y, item: it });
   for (const d of Object.keys(room.doors) as Dir4[]) {
@@ -1184,13 +1184,20 @@ function prepTick() {
   const ready = G.now - G.prepAt > 0.45 && input.aGap > 0.4;
   if (best) {
     if (best.kind === 'brazier') {
-      const cost = SIZES[room.size].cost;
-      G.prompt = `A：點燈淨化（蠟燭 ${run.candles}/${cost}）`;
+      const total = room.lamps.length, placed = room.lampOn.filter(Boolean).length;
+      G.prompt = `A：放上蠟燭（${placed}/${total}，身上 ${run.candles} 根）`;
       if (input.aP && ready) {
-        if (run.candles >= cost) {
-          run.candles -= cost; room.lit = true; changed = true;
-          addFx('ring', best.x, best.y, 0.6, 90, '#ffe9a8');
-          sfx.light(); banner('房間已點亮');
+        if (run.candles >= 1) {
+          run.candles--; room.lampOn[best.i!] = true; changed = true;
+          if (room.lampOn.every(Boolean)) {
+            // 全部放滿：整間點亮，每個蠟燭點各放一圈光
+            room.lit = true;
+            for (const t of room.lamps) { const q = tileCenter(t); addFx('ring', q.x, q.y, 0.7, 90, '#ffe9a8'); }
+            sfx.light(); banner('房間已點亮');
+          } else {
+            addFx('ring', best.x, best.y, 0.45, 46, '#ffd27a');
+            sfx.step(); banner(`蠟燭 ${placed + 1}/${total}`);
+          }
         } else { sfx.deny(); banner('蠟燭不足'); }
       }
     } else if (best.kind === 'font') {

@@ -21,7 +21,8 @@ export interface Room {
   items: Item[];
   grid: string[]; // 牆內的格局，一列一個字串（格子種類見 layout.ts）
   cx: number; cy: number; // 聖棺所在的格子（含牆的座標）
-  lamp: [number, number];   // 燈台所在的格子（含牆的座標）
+  lamps: [number, number][]; // 蠟燭點所在的格子（含牆的座標），數量 = SIZES.cost
+  lampOn: boolean[];         // 每個蠟燭點放了沒。全部放滿 lit 才會變 true
   fontAt: [number, number]; // 聖泉所在的格子（這間房有聖泉時才用得到）
   font: number; // 洗滌點（聖泉）：0 沒有、1 可用、2 已經用過
   tags: RTag[];   // 地形標籤，決定哪些敵人會出現、權重多少
@@ -59,7 +60,7 @@ export function newRun(depth: number, breadth: number, saintId = 'dash', coffinI
       rooms.push({
         id: r * breadth + c, row: r, col: c,
         size: sizes[Math.floor(rnd() * sizes.length)],
-        doors: {}, opened: false, lit: false, looted: false, items: [], font: 0, grid: [], cx: 0, cy: 0, lamp: [1, 1], fontAt: [1, 1], tags: [], budget: 0,
+        doors: {}, opened: false, lit: false, looted: false, items: [], font: 0, grid: [], cx: 0, cy: 0, lamps: [], lampOn: [], fontAt: [1, 1], tags: [], budget: 0,
       });
 
   const at = (r: number, c: number) => rooms[r * breadth + c];

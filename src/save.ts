@@ -22,7 +22,7 @@ export function loadRun(): Run | null {
     if (r && typeof r.tokens !== 'number') r.tokens = 0; // 舊存檔沒有這一欄
     if (r && !r.stats) r.stats = newStat();
     if (r && Array.isArray(r.rooms)) for (const x of r.rooms) if (Array.isArray(x.grid) && (!Array.isArray(x.tags) || typeof x.budget !== 'number')) tagRoom(x); // 舊存檔沒有標籤和預算
-    if (r && Array.isArray(r.rooms)) for (const x of r.rooms) if (Array.isArray(x.grid) && x.grid.length) placeFixtures(x); // 舊存檔沒有燈台、聖泉的位置
+    if (r && Array.isArray(r.rooms)) for (const x of r.rooms) if (Array.isArray(x.grid) && x.grid.length) { const old = (x as { lamp?: [number, number] }).lamp; if (Array.isArray(old) && !x.lamps) x.lamps = [old]; placeFixtures(x); } // 舊存檔只有一個燈台，或沒有位置
     return r && r.v === 2 && Array.isArray(r.rooms) && Array.isArray(r.relics) && r.rooms.every(x => Array.isArray(x.grid) && x.grid.length > 0) ? r : null;
   } catch { return null; }
 }

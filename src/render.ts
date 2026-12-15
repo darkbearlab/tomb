@@ -1,4 +1,4 @@
-import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind } from './config';
+import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -121,27 +121,32 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   const room = cur();
 
   rect(c, 0, 0, rw, rh, room.lit ? '#4a4233' : '#2a2733');
-  const fa = room.lit ? '#6a5f45' : '#3b3846', fb = room.lit ? '#63583f' : '#373442';
+  // 還沒放滿時，已經放了蠟燭的點先照亮周圍一圈（gx、gy 是牆內座標）
+  const glow = room.lamps.filter((_, i) => room.lampOn[i]);
+  const lit = (gx: number, gy: number) => room.lit || glow.some(t => Math.hypot(t[0] - 1 - gx, t[1] - 1 - gy) <= LAMP_GLOW);
   for (let y = TILE; y < rh - TILE; y += TILE)
-    for (let x = TILE; x < rw - TILE; x += TILE)
-      rect(c, x, y, TILE, TILE, ((x + y) / TILE) & 1 ? fa : fb);
+    for (let x = TILE; x < rw - TILE; x += TILE) {
+      const on = lit(x / TILE - 1, y / TILE - 1);
+      rect(c, x, y, TILE, TILE, ((x + y) / TILE) & 1 ? (on ? '#6a5f45' : '#3b3846') : (on ? '#63583f' : '#373442'));
+    }
 
   // 格局：牆柱、可破壞物、坑
   for (let gy = 0; gy < room.grid.length; gy++) {
     const row = room.grid[gy];
     for (let gx = 0; gx < row.length; gx++) {
       const ch = row[gx], x = (gx + 1) * TILE, y = (gy + 1) * TILE;
+      const on = lit(gx, gy);
       if (ch === T_WALL) {
-        rect(c, x, y, TILE, TILE, room.lit ? '#3a3428' : '#211f29');
-        rect(c, x + 1, y + 1, TILE - 2, TILE - 5, room.lit ? '#8a7d5e' : '#56526a');
-        rect(c, x + 1, y + 1, TILE - 2, 2, room.lit ? '#a3956f' : '#6b6680');
+        rect(c, x, y, TILE, TILE, on ? '#3a3428' : '#211f29');
+        rect(c, x + 1, y + 1, TILE - 2, TILE - 5, on ? '#8a7d5e' : '#56526a');
+        rect(c, x + 1, y + 1, TILE - 2, 2, on ? '#a3956f' : '#6b6680');
       } else if (ch === T_VOID) {
         // 虛空：房間外面，和外牆同色。下面接著房間內部的話，畫出朝南的牆面
         rect(c, x, y, TILE, TILE, room.lit ? '#4a4233' : '#2a2733');
         const below = room.grid[gy + 1]?.[gx];
         if (below !== undefined && below !== T_VOID) {
-          rect(c, x, y + TILE - 6, TILE, 6, room.lit ? '#7a6e52' : '#4a4658');
-          rect(c, x, y + TILE - 6, TILE, 1, room.lit ? '#a3956f' : '#6b6680');
+          rect(c, x, y + TILE - 6, TILE, 6, on ? '#7a6e52' : '#4a4658');
+          rect(c, x, y + TILE - 6, TILE, 1, on ? '#a3956f' : '#6b6680');
         }
       } else if (ch === T_BREAK) {
         rect(c, x + 2, y + 3, TILE - 4, TILE - 5, '#5a4020');
@@ -195,13 +200,15 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.beginPath(); c.arc(kx, ky, auraR(), 0, Math.PI * 2); c.stroke();
   c.globalAlpha = 1;
 
-  // 燈台
-  {
-    const { x: lx, y: ly } = tileCenter(room.lamp);
+  // 蠟燭點：放了的有燭火，沒放的是空燭台
+  room.lamps.forEach((t, i) => {
+    const { x: lx, y: ly } = tileCenter(t);
     rect(c, lx - 5, ly - 5, 10, 10, '#55504a');
-    if (room.lit) { rect(c, lx - 3, ly - 9, 6, 7, '#ffb347'); rect(c, lx - 1, ly - 7, 2, 4, '#fff3c4'); }
-    else rect(c, lx - 3, ly - 3, 6, 6, '#2a2733');
-  }
+    if (room.lampOn[i]) {
+      const flick = Math.floor(performance.now() / 180 + i * 1.7) % 2;
+      rect(c, lx - 3, ly - 9 + flick, 6, 7 - flick, '#ffb347'); rect(c, lx - 1, ly - 7, 2, 4, '#fff3c4');
+    } else rect(c, lx - 3, ly - 3, 6, 6, '#2a2733');
+  });
   // 洗滌點（聖泉）。用過就乾了
   if (room.font) {
     const { x: fx, y: fy } = tileCenter(room.fontAt);
@@ -588,8 +595,8 @@ function drawMap(c: Ctx) {
     const p = cell(r);
     if (r.opened) {
       rect(c, p.x - bw / 2, p.y - bh / 2, bw, bh, r.lit ? '#c9a84a' : '#4a4658');
-      const n = SIZES[r.size].cost;
-      if (!r.lit) for (let i = 0; i < n; i++) rect(c, p.x - (n * 4) / 2 + i * 4 + 1, p.y - 1, 2, 3, '#a09a8a');
+      const n = r.lamps.length; // 還沒點亮：一個蠟燭點一格，放了的是亮的
+      if (!r.lit) for (let i = 0; i < n; i++) rect(c, p.x - (n * 4) / 2 + i * 4 + 1, p.y - 1, 2, 3, r.lampOn[i] ? '#ffb347' : '#a09a8a');
       if (r.font) rect(c, p.x + bw / 2 - 4, p.y - bh / 2 + 1, 3, 3, r.font === 1 ? '#5ec8f0' : '#2a2f36');
     } else {
       rect(c, p.x - bw / 2, p.y - bh / 2, bw, bh, '#1c1a24');

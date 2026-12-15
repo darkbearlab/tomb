@@ -20,10 +20,10 @@ const BRUSHES: { ch: string; name: string; col: string; note: string }[] = [
   { ch: T_LAVA, name: '岩漿', col: '#b8401c', note: '玩家可走但受傷；地面敵人不進去' },
   { ch: 'C', name: '聖棺', col: '#c9a84a', note: '剛好一個；點了會搬過去' },
   { ch: T_VOID, name: '虛空', col: '#1c1a24', note: '房間外面，用來挖出不規則形狀' },
-  { ch: 'L', name: '燈台', col: '#ffb347', note: '最多一個；不擺就自動放左上' },
+  { ch: 'L', name: '蠟燭點', col: '#ffb347', note: '數量看房間大小；不夠的自動補' },
   { ch: 'F', name: '聖泉', col: '#5ec8f0', note: '最多一個；不擺就自動放右上' },
 ];
-const UNIQUE = ['C', 'L', 'F']; // 整張圖只能有一個的東西
+const UNIQUE = ['C', 'F']; // 整張圖只能有一個的東西
 const DIR_NAME: Record<Dir4, string> = { n: '北', s: '南', w: '西', e: '東' };
 const SIZE_NAME: Record<SizeK, string> = { S: '小', M: '中', T: '直長', L: '大' };
 const TAG_NAME: Record<string, string> = { tight: '狹小', vast: '寬廣', open: '空曠', walled: '牆柱多', cover: '有掩體', pits: '有坑', lava: '有岩漿' };
@@ -137,7 +137,9 @@ function draw() {
     c.fillText(label + (placed ? '' : '?'), px + CELL / 2, py + CELL - 1);
   };
   const has = (ch: string) => grid.some(r => r.includes(ch));
-  fixture(room.lamp, '#ffb347', has('L'), '燈');
+  const mine = new Set<string>();
+  grid.forEach((r, y) => r.forEach((ch, x) => { if (ch === 'L') mine.add(`${x + 1},${y + 1}`); }));
+  for (const t of room.lamps) fixture(t, '#ffb347', mine.has(t.join()), '燭');
   fixture(room.fontAt, '#5ec8f0', has('F'), '泉');
   // 強制清空的格子：藍色虛線框
   c.strokeStyle = '#5ec8f0'; c.lineWidth = 1; c.setLineDash([3, 3]);
@@ -165,7 +167,7 @@ function info() {
     lost ? `<div class="bad">✗ 有 ${lost} 格畫在門口（藍色虛線），進遊戲會變成地板</div>` : '',
     `<div style="margin-top:6px">地形標籤：${tags.length ? tags.map(t => `<span class="tag">${TAG_NAME[t] ?? t}</span>`).join('') : '<span class="hint">（沒有）</span>'}</div>`,
     `<div class="hint">地板 ${n(T_FLOOR)}　牆 ${n(T_WALL)}　可破壞 ${n(T_BREAK)}　坑 ${n(T_PIT)}　岩漿 ${n(T_LAVA)}　虛空 ${n(T_VOID)}　基礎預算 ${SIZES[size].budget}</div>`,
-    '<div class="hint">燈台、聖泉標「?」的是自動決定的位置。把門口四格都畫成虛空＝這一邊沒有門。</div>',
+    `<div class="hint">蠟燭點、聖泉標「?」的是自動決定的位置。這個大小的房間有 ${SIZES[size].cost} 個蠟燭點。把門口四格都畫成虛空＝這一邊沒有門。</div>`,
   ].join('');
   $('sizeLabel').textContent = `${SIZE_NAME[size]}（${dims().iw}×${dims().ih}）${curId ? '' : '・尚未儲存'}${dirty ? '・已修改' : ''}`;
   $<HTMLTextAreaElement>('io').value = exportText();
@@ -215,6 +217,7 @@ function paint(x: number, y: number, ch: string) {
   const { iw, ih } = dims();
   if (x < 0 || y < 0 || x >= iw || y >= ih || grid[y][x] === ch) return;
   if (grid[y][x] === 'C') return; // 聖棺不能被蓋掉，要用聖棺筆刷把它搬走
+  if (ch === 'L' && grid.flat().filter(v => v === 'L').length >= SIZES[size].cost) { say(`這個大小的房間最多 ${SIZES[size].cost} 個蠟燭點，先用右鍵擦掉一個`, true); return; }
   if (UNIQUE.includes(ch)) for (const r of grid) for (let i = 0; i < r.length; i++) if (r[i] === ch) r[i] = T_FLOOR; // 只能有一個：搬過去
   grid[y][x] = ch;
   draw(); info();

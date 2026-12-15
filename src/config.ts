@@ -34,6 +34,7 @@ export type SizeK = 'S' | 'M' | 'T' | 'L';
  * 只是鏡頭會跟著玩家稍微移動。
  */
 // budget：這間房一波敵人的預算（每種敵人有自己的 cost，抽到預算用完為止）
+/** cost：點亮這間房要幾根蠟燭，也是房間裡蠟燭點的數量（每個點放一根，全部放滿才算點亮） */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number; budget: number }> = {
   S: { w: 10, h: 8, cost: 1, base: 2, budget: 6 },  // 小：在熱區裡置中
   M: { w: 14, h: 10, cost: 2, base: 3, budget: 9 }, // 中：剛好等於熱區
@@ -205,6 +206,9 @@ export const CARRY = { steps: 3, stepT: 0.28, stepLen: 7, fade: 0.25 };
  * first：踩上去多久後第一次受傷；tick：之後每隔多久一次；inv：每次受傷後的無敵時間
  */
 export const LAVA = { dmg: 1, first: 0.2, tick: 0.7, inv: 0.25 };
+
+/** 放了蠟燭但還沒全部放滿時，每個蠟燭點先照亮周圍幾格（只是畫面，放滿才有效果） */
+export const LAMP_GLOW = 3.2;
 
 /** 打完一間房，隔多久跳出結算畫面（讓最後一擊看得清楚） */
 export const CLEAR_DELAY = 0.7;

@@ -8,7 +8,8 @@
 //   ~  岩漿：玩家可以走但會持續受傷；地面的敵人不會進去；子彈和會飛的敵人過得去
 //   _  虛空：房間外面。和牆一樣不能走、擋子彈，但畫成房間外的黑色，用來挖出不規則形狀的房間
 //   C  聖棺的位置（底下是地板）
-//   L  燈台的位置（底下是地板）。沒畫就自動放在離左上角最近、走得到的地板
+//   L  蠟燭點的位置（底下是地板），可以畫好幾個。數量由房間大小決定（SIZES.cost），
+//      畫不夠的自動補：第一個放離左上角最近、走得到的地板，其餘盡量離已經有的遠
 //   F  聖泉的位置（底下是地板）。沒畫就自動放在離右上角最近、走得到的地板
 //
 // 模板只畫牆內的範圍，寬高是房間格數各減 2。進房間前會隨機左右、上下鏡射，
@@ -332,7 +333,8 @@ export function templateError(size: SizeK, rows: unknown): string {
     if (typeof r !== 'string' || r.length !== w - 2) return `每列要有 ${w - 2} 格`;
     for (const ch of r) { if (!TILE_CHARS.includes(ch)) return `不認得的字元「${ch}」`; if (ch === 'C') coffins++; if (ch === 'L') lamps++; if (ch === 'F') fonts++; }
   }
-  if (lamps > 1 || fonts > 1) return '燈台和聖泉最多各一個';
+  if (lamps > SIZES[size].cost) return `蠟燭點最多 ${SIZES[size].cost} 個（現在 ${lamps} 個）`;
+  if (fonts > 1) return '聖泉最多一個';
   return coffins === 1 ? '' : `聖棺要剛好一個（現在 ${coffins} 個）`;
 }
 
@@ -362,23 +364,36 @@ export function reach(g: string[], sx: number, sy: number): Set<string> {
   return seen;
 }
 
-/** 幫房間決定燈台和聖泉放哪一格（已經有的不動）：離左上角／右上角最近、從聖棺走得到、不在門口的地板 */
+/**
+ * 幫房間決定蠟燭點和聖泉放哪一格（已經有的不動）。只放在從聖棺走得到、不在門口的地板上。
+ * 第一個蠟燭點離左上角最近，聖泉離右上角最近，其餘的蠟燭點盡量離已經擺好的東西遠，所以會散在房間各區。
+ */
 export function placeFixtures(room: Room) {
   const g = room.grid, ih = g.length, iw = g[0].length;
-  const cx = room.cx - 1, cy = room.cy - 1;
+  const cx = room.cx - 1, cy = room.cy - 1, need = SIZES[room.size].cost;
   const ok = reach(g, cx, cy), doors = new Set(forcedClear(iw, ih).map(p => p.join()));
-  const pick = (tx: number, ty: number, taken?: [number, number]): [number, number] => {
-    let best: [number, number] = [room.cx, room.cy + 1], bd = Infinity;
+  if (!Array.isArray(room.lamps)) room.lamps = [];
+  room.lamps.length = Math.min(room.lamps.length, need);
+  const taken = () => [...room.lamps, ...(Array.isArray(room.fontAt) ? [room.fontAt] : [])];
+  /** score 越小越好 */
+  const pick = (score: (x: number, y: number) => number): [number, number] => {
+    let best: [number, number] = [room.cx, room.cy + 1], bs = Infinity;
+    const used = taken();
     for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
       if (g[y][x] !== T_FLOOR || !ok.has(`${x},${y}`) || doors.has(`${x},${y}`) || (x === cx && y === cy)) continue;
-      if (taken && taken[0] === x + 1 && taken[1] === y + 1) continue;
-      const d = (x - tx) ** 2 + (y - ty) ** 2;
-      if (d < bd) { bd = d; best = [x + 1, y + 1]; }
+      if (used.some(t => t[0] === x + 1 && t[1] === y + 1)) continue;
+      const s = score(x, y);
+      if (s < bs) { bs = s; best = [x + 1, y + 1]; }
     }
     return best;
   };
-  if (!Array.isArray(room.lamp)) room.lamp = pick(0, 0);
-  if (!Array.isArray(room.fontAt)) room.fontAt = pick(iw - 1, 0, room.lamp);
+  if (!room.lamps.length) room.lamps.push(pick((x, y) => x * x + y * y));
+  if (!Array.isArray(room.fontAt)) room.fontAt = pick((x, y) => (x - iw + 1) ** 2 + y * y);
+  while (room.lamps.length < need) {
+    const used = [...taken(), [room.cx, room.cy] as [number, number]];
+    room.lamps.push(pick((x, y) => -Math.min(...used.map(t => (t[0] - 1 - x) ** 2 + (t[1] - 1 - y) ** 2))));
+  }
+  if (!Array.isArray(room.lampOn) || room.lampOn.length !== room.lamps.length) room.lampOn = room.lamps.map(() => !!room.lit);
 }
 /** 格子（含牆座標）中心的像素位置 */
 export const tileCenter = (t: [number, number]) => ({ x: t[0] * TILE + TILE / 2, y: t[1] * TILE + TILE / 2 });
@@ -410,17 +425,17 @@ export function applyTemplate(room: Room, rows: string[]) {
   const iw = w - 2, ih = h - 2;
   const g = rows.map(r => [...r]);
   let cx = Math.floor(iw / 2), cy = Math.floor(ih / 2);
-  let lamp: [number, number] | undefined, font: [number, number] | undefined;
+  const lamps: [number, number][] = []; let font: [number, number] | undefined;
   for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
     const ch = g[y][x];
-    if (ch === 'C') { cx = x; cy = y; } else if (ch === 'L') lamp = [x + 1, y + 1]; else if (ch === 'F') font = [x + 1, y + 1]; else continue;
+    if (ch === 'C') { cx = x; cy = y; } else if (ch === 'L') lamps.push([x + 1, y + 1]); else if (ch === 'F') font = [x + 1, y + 1]; else continue;
     g[y][x] = T_FLOOR;
   }
   const cells = doorCells(iw, ih);
   for (const d of templateDoors(rows)) for (const [x, y] of cells[d]) g[y][x] = T_FLOOR;
   room.grid = g.map(r => r.join(''));
   room.cx = cx + 1; room.cy = cy + 1;
-  (room as Partial<Room>).lamp = lamp; (room as Partial<Room>).fontAt = font;
+  room.lamps = lamps; (room as Partial<Room>).fontAt = font; (room as Partial<Room>).lampOn = undefined;
   placeFixtures(room);
 }
 
