@@ -1,7 +1,7 @@
 import type { Run } from './map';
 
 // 地圖方向改過（往上是深入），舊存檔不相容，所以換新的 key
-const KEY = 'tomb.save.v5';
+const KEY = 'tomb.save.v6';
 
 export function saveRun(run: Run) {
   try { localStorage.setItem(KEY, JSON.stringify(run)); } catch { /* 無痕模式等情況下存不了，略過 */ }
@@ -12,7 +12,7 @@ export function loadRun(): Run | null {
     const s = localStorage.getItem(KEY);
     if (!s) return null;
     const r = JSON.parse(s) as Run;
-    return r && r.v === 1 && Array.isArray(r.rooms) ? r : null;
+    return r && r.v === 2 && Array.isArray(r.rooms) && Array.isArray(r.relics) ? r : null;
   } catch { return null; }
 }
 

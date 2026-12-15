@@ -8,8 +8,9 @@ import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, BTN_STEP } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
 import { saveRun, loadRun, clearRun } from './save';
+import { RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS } from './relics';
 
-export type Screen = 'title' | 'play' | 'pause' | 'map' | 'over' | 'win';
+export type Screen = 'title' | 'saint' | 'coffin' | 'play' | 'pause' | 'map' | 'relics' | 'over' | 'win' | 'revive';
 export type Phase = 'intro' | 'combat' | 'prep';
 type PState = 'idle' | 'swing' | 'dash' | 'charge';
 type EState = 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun';
@@ -22,7 +23,7 @@ export interface Enemy {
 export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
 export interface Wave { dist: number; groups: { door: Dir4 | null; types: EType[] }[] }
-export interface Interactable { kind: 'brazier' | 'door'; x: number; y: number; dir?: Dir4 }
+export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic'; x: number; y: number; dir?: Dir4; item?: Item }
 
 export const COFFIN_R = 11;
 
@@ -53,7 +54,29 @@ export const G = {
   mapPick: null as null | { to: number; via: Dir4 }, // 出門確認：地圖上標出要去的房間
   mapT: 0,
   hasSave: loadRun() !== null,
+  mods: baseMods() as Mods, // 身上聖物合起來的數值修正
+  sceneT: 0,                // 選角色、選棺材、復活等場景已經顯示多久
+  pick: { saint: 0, coffin: 0 },
+  prevDir: -1, nav: -1,     // 選單用：方向「剛被推到」哪一邊
+  /** 聖物畫面：view 整理、pick 撿起地上的、wash 洗滌 */
+  menu: { mode: 'view' as 'view' | 'pick' | 'wash', sel: 0, item: null as Item | null, confirm: false, t: 0 },
 };
+
+/** 聖物改變後重新計算數值修正 */
+export function recalc() {
+  const run = G.run;
+  G.mods = run ? calcMods(run.relics) : baseMods();
+  if (run) run.charge = Math.min(run.charge, miracleNeed());
+}
+export const miracleNeed = () => clamp(MIRACLE_NEED + G.mods.need, 1, 6);
+export const auraR = () => AURA_R * G.mods.aura;
+const healAmt = () => Math.max(1, HEAL + G.mods.heal);
+
+/** 聖物畫面每一列的位置（畫面和點擊判定共用） */
+export function relicRows() {
+  const y0 = view.safeT + (G.menu.mode === 'pick' ? 118 : 62);
+  return { y0, h: 30 };
+}
 
 export const cur = (): Room => G.run!.rooms[G.run!.cur];
 export const dims = () => roomPx(cur());
@@ -73,6 +96,8 @@ export function interactables(): Interactable[] {
   const { rw, rh } = dims();
   const out: Interactable[] = [];
   if (!room.lit) out.push({ kind: 'brazier', x: TILE * 1.75, y: TILE * 1.75 });
+  if (room.font) out.push({ kind: 'font', x: rw - TILE * 1.75, y: TILE * 1.75 });
+  for (const it of room.items) if (it.t === 'relic') out.push({ kind: 'relic', x: it.x, y: it.y, item: it });
   for (const d of Object.keys(room.doors) as Dir4[]) {
     const p = doorPos(d, rw, rh);
     out.push({ kind: 'door', x: p.x + INWARD[d][0] * 10, y: p.y + INWARD[d][1] * 10, dir: d });
@@ -131,8 +156,9 @@ function placePlayer(via?: Dir4) {
 }
 
 export function startNew() {
-  G.run = newRun(DEPTH, BREADTH);
+  G.run = newRun(DEPTH, BREADTH, SAINTS[G.pick.saint].id, COFFINS[G.pick.coffin].id);
   G.now = 0;
+  recalc();
   resetRoomState();
   placePlayer();
   G.screen = 'play';
@@ -144,6 +170,7 @@ export function resume() {
   if (!r) { startNew(); return; }
   G.run = r;
   G.now = 0;
+  recalc();
   resetRoomState();
   placePlayer();
   G.screen = 'play';
@@ -266,6 +293,18 @@ function genLoot(room: Room) {
   for (let i = 0; i < candles; i++) put('candle');
   if (Math.random() < 0.35) put('heart');
   if (Math.random() < 0.3) put('flame');
+  // 聖物：這一局還沒出現過的才會掉（身上的、留在地上的都算出現過），所以不會重複
+  if (Math.random() < DROP.relic) {
+    const run = G.run!;
+    const seen = new Set<string>(run.relics.map(h => h.id));
+    for (const r of run.rooms) for (const it of r.items) if (it.t === 'relic') seen.add(it.id!);
+    const pool = RELICS.filter(r => !seen.has(r.id));
+    if (pool.length) {
+      put('relic');
+      const it = room.items[room.items.length - 1];
+      it.id = pool[Math.floor(Math.random() * pool.length)].id; it.washed = false;
+    }
+  }
 }
 
 function endCombat() {
@@ -277,7 +316,7 @@ function endCombat() {
   sfx.clear();
   if (room.row === run.depth - 1) {
     clearRun(); G.hasSave = false;
-    G.screen = 'win'; G.endT = 0;
+    G.screen = 'win'; G.endT = 0; G.sceneT = 0;
     return;
   }
   saveRun(run); G.hasSave = true;
@@ -298,9 +337,9 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number): boolean {
     // 用衝刺的無敵閃過攻擊 = 精準 B
     if (!p.precise) {
       p.precise = true;
-      G.bullet = PLAYER.bulletTime;
+      G.bullet = Math.max(0.6, PLAYER.bulletTime + G.mods.bullet);
       G.hitstop = 0.09; G.flash = 0.16;
-      G.run!.charge = Math.min(MIRACLE_NEED, G.run!.charge + 1);
+      G.run!.charge = Math.min(miracleNeed(), G.run!.charge + 1);
       addFx('ring', p.x, p.y, 0.35, 26, '#9fe8ff');
       sfx.precise();
     }
@@ -309,7 +348,7 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number): boolean {
   }
   if (p.inv > 0) return false;
   G.run!.hp -= dmg;
-  p.inv = PLAYER.hurtInv;
+  p.inv = PLAYER.hurtInv * G.mods.inv;
   G.shake = 0.2; G.hitstop = 0.06;
   const kd = snap8(p.x - fromX, p.y - fromY);
   p.x += DX[kd] * 8; p.y += DY[kd] * 8;
@@ -380,9 +419,10 @@ function applySwing(step: number) {
   for (const e of G.enemies) {
     const dx = e.x - p.x, dy = e.y - p.y;
     const d = Math.hypot(dx, dy) || 1;
-    if (d > sw.reach + EDEF[e.t].r) continue;
+    if (d > sw.reach * G.mods.reach + EDEF[e.t].r) continue;
     if (sw.arc < 6 && d > 8 && Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) > sw.arc / 2) continue;
-    if (damageEnemy(e, sw.dmg, dx / d, dy / d, sw.kb)) hits++;
+    const dmg = step >= 3 ? Math.max(1, sw.dmg + G.mods.heavy) : sw.dmg; // 收尾、重擊、突刺
+    if (damageEnemy(e, dmg, dx / d, dy / d, sw.kb)) hits++;
   }
   if (hits) { G.hitstop = step >= 3 ? 0.07 : 0.04; G.shake = Math.max(G.shake, step >= 3 ? 0.12 : 0.05); sfx.hit(); }
 }
@@ -391,11 +431,12 @@ function updatePlayer(dt: number) {
   const p = G.p;
   const combat = G.phase !== 'prep';
   const run = G.run!;
+  const speed = PLAYER.speed * G.mods.move;
   p.inv -= dt; p.dashCd -= dt; p.buf -= dt; p.cueT -= dt;
   p.holdT = input.a ? p.holdT + dt : 0;
 
   if (combat && (input.aP || input.bP) && input.a && input.b
-    && Math.abs(input.aAt - input.bAt) < 0.12 && run.charge >= MIRACLE_NEED) {
+    && Math.abs(input.aAt - input.bAt) < 0.12 && run.charge >= miracleNeed()) {
     castMiracle();
     return;
   }
@@ -411,10 +452,10 @@ function updatePlayer(dt: number) {
   if (p.st === 'dash') {
     p.t += dt;
     mx = DX[p.ddir] * PLAYER.dashSpeed; my = DY[p.ddir] * PLAYER.dashSpeed;
-    if (p.t >= PLAYER.dashTime) { p.st = 'idle'; p.dashCd = PLAYER.dashCd; p.endAt = -9; }
+    if (p.t >= PLAYER.dashTime) { p.st = 'idle'; p.dashCd = PLAYER.dashCd * G.mods.dashCd; p.endAt = -9; }
   } else if (p.st === 'swing') {
     const sw = SWINGS[p.step]!;
-    p.t += dt;
+    p.t += dt * G.mods.atkSpd;
     if (p.t < 0.1) { mx = DX[p.dir] * 40; my = DY[p.dir] * 40; }
     if (!p.hitDone && p.t >= sw.hit) { p.hitDone = true; applySwing(p.step); }
     if (p.buf > 0 && p.step < 3 && p.t >= sw.dur * COMBO.cancel) beginSwing(p.step + 1);
@@ -426,7 +467,7 @@ function updatePlayer(dt: number) {
     const before = p.chargeT;
     p.chargeT += dt;
     if (before < COMBO.chargeFull && p.chargeT >= COMBO.chargeFull) sfx.charged();
-    if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * PLAYER.speed * 0.4; my = DY[p.dir] * PLAYER.speed * 0.4; }
+    if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * speed * 0.4; my = DY[p.dir] * speed * 0.4; }
     if (!input.a) { if (p.chargeT >= COMBO.chargeFull) beginSwing(5); else p.st = 'idle'; }
   } else {
     const since = G.now - p.endAt;
@@ -440,7 +481,7 @@ function updatePlayer(dt: number) {
       beginSwing(next);
     } else {
       if (combat && p.holdT >= COMBO.holdToCharge) { p.st = 'charge'; p.chargeT = 0; p.step = 0; }
-      if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * PLAYER.speed; my = DY[p.dir] * PLAYER.speed; }
+      if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * speed; my = DY[p.dir] * speed; }
     }
   }
 
@@ -525,7 +566,7 @@ function updateEnemies(dt: number) {
     e.flash -= dt; e.cd -= dt;
     if (e.st === 'wait') { e.tm -= dt; if (e.tm <= 0) e.st = 'enter'; continue; }
     if (e.st === 'spawn') { e.tm -= dt; if (e.tm <= 0) e.st = 'chase'; continue; }
-    const spd = d.spd * (Math.hypot(e.x - cx, e.y - cy) < AURA_R ? AURA_SLOW : 1);
+    const spd = d.spd * (Math.hypot(e.x - cx, e.y - cy) < auraR() ? clamp(AURA_SLOW + G.mods.auraSlow, 0.3, 1) : 1);
 
     if (e.st === 'enter') {
       const dx = e.tx - e.x, dy = e.ty - e.y, dist = Math.hypot(dx, dy);
@@ -620,10 +661,11 @@ function prepTick() {
   const p = G.p;
   let changed = false;
   room.items = room.items.filter(it => {
+    if (it.t === 'relic') return true; // 聖物要按 A 才撿，不會走過去就撿到
     if (Math.hypot(it.x - p.x, it.y - p.y) > 10) return true;
     if (it.t === 'candle') run.candles++;
-    else if (it.t === 'heart') { if (run.hp >= PLAYER_HP) return true; run.hp = Math.min(PLAYER_HP, run.hp + HEAL); }
-    else { if (run.coffin >= COFFIN_HP) return true; run.coffin = Math.min(COFFIN_HP, run.coffin + HEAL); }
+    else if (it.t === 'heart') { if (run.hp >= PLAYER_HP) return true; run.hp = Math.min(PLAYER_HP, run.hp + healAmt()); }
+    else { if (run.coffin >= COFFIN_HP) return true; run.coffin = Math.min(COFFIN_HP, run.coffin + healAmt()); }
     sfx.pickup(); changed = true;
     return false;
   });
@@ -647,6 +689,16 @@ function prepTick() {
           sfx.light(); banner('房間已點亮');
         } else { sfx.deny(); banner('蠟燭不足'); }
       }
+    } else if (best.kind === 'font') {
+      const dirty = run.relics.some(h => !h.washed);
+      G.prompt = room.font === 2 ? '聖泉已經乾了' : dirty ? 'A：在聖泉洗滌聖物（只能洗一件）' : '聖泉（身上沒有需要洗滌的聖物）';
+      if (input.aP && ready) {
+        if (room.font === 1 && dirty) openRelics('wash', null); else sfx.deny();
+      }
+    } else if (best.kind === 'relic') {
+      const d = relicDef(best.item!.id!);
+      G.prompt = best.item!.washed ? `A：撿起 ${d.name}` : `A：查看聖物「${d.verse}」`;
+      if (input.aP && ready) openRelics('pick', best.item!);
     } else {
       const to = run.rooms[room.doors[best.dir!]!];
       G.prompt = `A：抬棺前往 深度 ${to.row + 1}${to.opened ? (to.lit ? '（已點亮）' : '（未點亮）') : '（未開啟）'}`;
@@ -657,6 +709,72 @@ function prepTick() {
   if (changed) saveRun(run);
 }
 
+// ───────────── 聖物畫面 ─────────────
+
+export function openRelics(mode: 'view' | 'pick' | 'wash', item: Item | null) {
+  const run = G.run!;
+  let sel = 0;
+  if (mode === 'wash') sel = Math.max(0, run.relics.findIndex(h => !h.washed));
+  G.menu = { mode, sel, item, confirm: false, t: 0 };
+  G.screen = 'relics';
+  sfx.cue();
+}
+
+function relicsTick(dt: number) {
+  const run = G.run!, m = G.menu, room = cur();
+  m.t += dt;
+  const close = () => { G.screen = 'play'; G.prepAt = G.now - 0.2; };
+  const n = run.relics.length;
+  const full = n >= MAX_RELICS;
+  // 選擇：推方向，或直接點那一列
+  const rows = relicRows();
+  let sel = m.sel;
+  if (G.nav === 6) sel--; else if (G.nav === 2) sel++;
+  if (input.downP && input.downY >= rows.y0 && input.downY < rows.y0 + rows.h * MAX_RELICS && input.downY < view.H * 0.5)
+    sel = Math.floor((input.downY - rows.y0) / rows.h);
+  sel = clamp(sel, 0, Math.max(0, n - 1));
+  if (sel !== m.sel) { m.sel = sel; m.confirm = false; sfx.cue(); }
+
+  if (input.bP || input.startP || input.selectP) { close(); return; }
+  if (!(input.aP && m.t > 0.35 && input.aGap > 0.3)) return;
+
+  if (m.mode === 'pick') {
+    const it = m.item!;
+    if (full) {
+      // 滿了：和選到的那一件交換，舊的留在地上
+      const old = run.relics[m.sel];
+      run.relics[m.sel] = { id: it.id!, washed: !!it.washed };
+      it.id = old.id; it.washed = old.washed;
+    } else {
+      run.relics.push({ id: it.id!, washed: !!it.washed });
+      room.items = room.items.filter(x => x !== it);
+    }
+    recalc(); saveRun(run); sfx.pickup();
+    banner(run.relics.some(h => !h.washed) ? '未洗滌的聖物帶著詛咒' : '取得聖物', 2);
+    close();
+  } else if (m.mode === 'wash') {
+    const h = run.relics[m.sel];
+    if (!h || h.washed || room.font !== 1) { sfx.deny(); return; }
+    h.washed = true; room.font = 2;
+    recalc(); saveRun(run); sfx.light();
+    banner(`${relicDef(h.id).name}：${relicDef(h.id).blessText}`, 3);
+    close();
+  } else {
+    // 整理：丟掉選到的那一件（要按兩次），會留在這個房間的地上
+    const h = run.relics[m.sel];
+    if (!h) return;
+    if (!m.confirm) { m.confirm = true; sfx.cue(); return; }
+    run.relics.splice(m.sel, 1);
+    const { rw, rh } = dims();
+    room.items.push({
+      t: 'relic', id: h.id, washed: h.washed,
+      x: clamp(G.p.x, TILE + 10, rw - TILE - 10), y: clamp(G.p.y + 12, TILE + 10, rh - TILE - 10),
+    });
+    m.confirm = false; m.sel = clamp(m.sel, 0, Math.max(0, run.relics.length - 1));
+    recalc(); saveRun(run); sfx.door();
+  }
+}
+
 // ───────────── 主更新 ─────────────
 
 export function update(dt: number) {
@@ -664,18 +782,53 @@ export function update(dt: number) {
   if (g.banner.t > 0) g.banner.t -= dt;
   if (g.flash > 0) g.flash -= dt;
 
+  // 選單用的方向：只在「剛推過去」的那一格算一次
+  g.nav = input.dir !== g.prevDir && input.dir >= 0 ? input.dir : -1;
+  g.prevDir = input.dir;
+  if (input.leftP) g.nav = 4; else if (input.rightP) g.nav = 0;
+  g.sceneT += dt;
+  const go = (s: Screen) => { g.screen = s; g.sceneT = 0; sfx.cue(); };
+  const ok = g.sceneT > 0.35 && (input.aP || input.startP);
+
   if (g.screen === 'title') {
-    if (input.bP && g.hasSave) startNew();
-    else if (input.aP || input.tapP || input.startP) { if (g.hasSave) resume(); else startNew(); }
+    if (g.sceneT < 0.35) return;
+    if (input.bP && g.hasSave) go('saint');
+    else if (input.aP || input.tapP || input.startP) { if (g.hasSave) resume(); else go('saint'); }
     return;
   }
-  if (g.screen === 'over' || g.screen === 'win') {
+  if (g.screen === 'saint') {
+    // 目前只有一位聖人，左右切換先留著
+    if (g.nav === 0) g.pick.saint = (g.pick.saint + 1) % SAINTS.length;
+    else if (g.nav === 4) g.pick.saint = (g.pick.saint + SAINTS.length - 1) % SAINTS.length;
+    if (ok) go('coffin'); else if (input.bP) go('title');
+    return;
+  }
+  if (g.screen === 'coffin') {
+    if (g.nav === 0) g.pick.coffin = (g.pick.coffin + 1) % COFFINS.length;
+    else if (g.nav === 4) g.pick.coffin = (g.pick.coffin + COFFINS.length - 1) % COFFINS.length;
+    if (ok) { sfx.door(); startNew(); } else if (input.bP) go('saint');
+    return;
+  }
+  if (g.screen === 'over') {
     g.endT += dt;
-    if (g.endT > 0.8 && (input.aP || input.tapP || input.startP)) g.screen = 'title';
+    if (g.endT > 0.8 && (input.aP || input.tapP || input.startP)) go('title');
     return;
   }
+  if (g.screen === 'win') {
+    // 過關 → 棺中的聖人復活
+    g.endT += dt;
+    if (g.endT > 0.8 && (input.aP || input.tapP || input.startP)) { go('revive'); sfx.miracle(); }
+    return;
+  }
+  if (g.screen === 'revive') {
+    if (g.sceneT > 4.2 && (input.aP || input.tapP || input.startP)) go('title');
+    return;
+  }
+  if (g.screen === 'relics') { relicsTick(dt); return; }
   if (g.screen === 'pause') {
     if (input.startP || input.selectP) { g.screen = 'play'; return; }
+    // 整備階段可以從暫停畫面整理聖物；戰鬥中是純暫停
+    if (g.phase === 'prep' && input.aP && input.aGap > 0.3) { openRelics('view', null); return; }
     // 暫停畫面上的「按鈕大小」－／＋
     const r = pauseButtons();
     const hit = (b: { x: number; y: number }) => input.downP && Math.abs(input.downX - b.x) < 22 && Math.abs(input.downY - b.y) < 16;

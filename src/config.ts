@@ -104,4 +104,4 @@ export const WAVE = {
   cap: 8,
 };
 
-export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08 };
+export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08, relic: 0.4 /* 每間打完掉聖物的機率 */ };

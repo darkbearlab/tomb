@@ -1,9 +1,11 @@
 import { SIZES, SizeK, PLAYER_HP, COFFIN_HP } from './config';
+import type { Held } from './relics';
 
 export type Dir4 = 'n' | 'e' | 's' | 'w';
 export const OPP: Record<Dir4, Dir4> = { n: 's', s: 'n', e: 'w', w: 'e' };
 
-export interface Item { t: 'candle' | 'heart' | 'flame'; x: number; y: number }
+/** 地上的東西。聖物（relic）帶著它是哪一件、洗滌過沒有 */
+export interface Item { t: 'candle' | 'heart' | 'flame' | 'relic'; x: number; y: number; id?: string; washed?: boolean }
 
 export interface Room {
   id: number;
@@ -15,10 +17,14 @@ export interface Room {
   lit: boolean;
   looted: boolean;
   items: Item[];
+  font: number; // 洗滌點（聖泉）：0 沒有、1 可用、2 已經用過
 }
 
 export interface Run {
-  v: 1;
+  v: 2;
+  saintId: string;  // 操作的聖人
+  coffinId: string; // 護送的聖棺
+  relics: Held[]; // 身上的聖物，最多 MAX_RELICS 件
   depth: number;
   breadth: number;
   rooms: Room[];
@@ -31,7 +37,7 @@ export interface Run {
 
 const rnd = Math.random;
 
-export function newRun(depth: number, breadth: number): Run {
+export function newRun(depth: number, breadth: number, saintId = 'dash', coffinId = 'slow'): Run {
   const rooms: Room[] = [];
   const sizes: SizeK[] = ['S', 'M', 'M', 'T', 'L'];
   for (let r = 0; r < depth; r++)
@@ -39,7 +45,7 @@ export function newRun(depth: number, breadth: number): Run {
       rooms.push({
         id: r * breadth + c, row: r, col: c,
         size: sizes[Math.floor(rnd() * sizes.length)],
-        doors: {}, opened: false, lit: false, looted: false, items: [],
+        doors: {}, opened: false, lit: false, looted: false, items: [], font: 0,
       });
 
   const at = (r: number, c: number) => rooms[r * breadth + c];
@@ -76,7 +82,17 @@ export function newRun(depth: number, breadth: number): Run {
 
   start.size = 'S';
   start.opened = true;
-  return { v: 1, depth, breadth, rooms, cur: start.id, hp: PLAYER_HP, coffin: COFFIN_HP, candles: 0, charge: 0 };
+
+  // 洗滌點：放在「不是往上走最短路線」的房間，鼓勵繞路探索。
+  // 每兩層深度保證至少一個，起點沒有。
+  for (let r = 0; r < depth; r += 2) {
+    const band = rooms.filter(x => x.row >= r && x.row < r + 2 && x.id !== start.id);
+    if (!band.length) continue;
+    const side = band.filter(x => x.doors.n === undefined || Object.keys(x.doors).length === 1);
+    const pool = side.length ? side : band;
+    pool[Math.floor(rnd() * pool.length)].font = 1;
+  }
+  return { v: 2, saintId, coffinId, relics: [], depth, breadth, rooms, cur: start.id, hp: PLAYER_HP, coffin: COFFIN_HP, candles: 0, charge: 0 };
 }
 
 /** 從 from 出發，只經過已開啟的房間，算出到各房間的距離，以及第一步要走的門 */
