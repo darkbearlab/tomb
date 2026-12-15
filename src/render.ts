@@ -24,11 +24,25 @@ function disc(c: Ctx, x: number, y: number, r: number, col: string) {
 
 /** 房間在畫面上的位置：水平置中，重心放在畫面上方約五分之二以內 */
 function roomOrigin() {
-  const { W, H, safeT } = view;
+  const { W, H, safeT, s } = view;
   const { rw, rh } = dims();
+  // 整間房間放大到貼近螢幕寬度。放大倍率取「一個房間像素 = 整數個實體像素」，
+  // 所以小房間會放得比大房間大，但都是銳利的。高度最多佔畫面約 55%。
+  const zp = Math.max(1, Math.min(Math.floor(W * s / rw), Math.floor(H * 0.55 * s / rh)));
+  const k = zp / s;
+  const dw = rw * k, dh = rh * k;
   // 上緣要讓開 HUD：往上的門是主要的前進方向，不能被蓋住
-  const cy = Math.max(safeT + 32 + rh / 2, Math.round(H * 0.34));
-  return { ox: Math.floor((W - rw) / 2), oy: Math.round(cy - rh / 2), rw, rh };
+  const cy = Math.max(safeT + 32 + dh / 2, Math.round(H * 0.34));
+  const snap = (v: number) => Math.round(v * s) / s; // 對齊實體像素
+  return { ox: snap((W - dw) / 2), oy: snap(cy - dh / 2), rw, rh, k, dw, dh };
+}
+
+/** 房間外的黑暗（全版鋪滿） */
+function drawVoid(c: Ctx) {
+  const { W, H } = view;
+  for (let y = 0; y < H; y += TILE)
+    for (let x = 0; x < W; x += TILE)
+      if (((x + y) / TILE) & 1) rect(c, x, y, TILE, TILE, '#0f0d15');
 }
 
 export function render(c: Ctx) {
@@ -43,22 +57,24 @@ export function render(c: Ctx) {
   const sx = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
   const sy = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
   const o = roomOrigin();
+  drawVoid(c);
   c.save();
   c.translate(o.ox + sx, o.oy + sy);
-  drawRoom(c, o.rw, o.rh, o.ox, o.oy);
+  c.scale(o.k, o.k);
+  drawRoom(c, o.rw, o.rh);
   c.restore();
 
   if (G.bullet > 0) rect(c, 0, 0, W, H, 'rgba(90,170,255,0.10)');
   drawHud(c);
   if (G.banner.t > 0) {
-    const y = o.oy + Math.min(40, o.rh * 0.25);
+    const y = o.oy + Math.min(40, o.dh * 0.25);
     c.globalAlpha = Math.min(1, G.banner.t * 3);
     rect(c, W / 2 - 46, y - 8, 92, 16, 'rgba(0,0,0,0.6)');
     text(c, G.banner.s, W / 2, y, 10, '#ffe9a8', 'center');
     c.globalAlpha = 1;
   }
   if (G.phase === 'prep' && G.prompt && G.screen === 'play') {
-    const y = o.oy + o.rh + 12;
+    const y = o.oy + o.dh + 12;
     rect(c, 8, y - 8, W - 16, 16, 'rgba(0,0,0,0.55)');
     text(c, G.prompt, W / 2, y, 9, '#fff', 'center');
   }
@@ -88,13 +104,8 @@ export function render(c: Ctx) {
   else if (G.screen === 'win') overlay(c, '棺中的聖人復活了', [`深度 ${G.run.depth} 淨空`, '', 'A：回到標題'], '#ffe9a8');
 }
 
-function drawRoom(c: Ctx, rw: number, rh: number, ox: number, oy: number) {
+function drawRoom(c: Ctx, rw: number, rh: number) {
   const room = cur();
-  const { W, H } = view;
-  // 房間外的黑暗（全版鋪滿）
-  for (let y = -Math.ceil(oy / TILE) * TILE; y < H - oy; y += TILE)
-    for (let x = -Math.ceil(ox / TILE) * TILE; x < W - ox; x += TILE)
-      if (((x / TILE) + (y / TILE)) & 1) rect(c, x, y, TILE, TILE, '#0f0d15');
 
   rect(c, 0, 0, rw, rh, room.lit ? '#4a4233' : '#2a2733');
   const fa = room.lit ? '#6a5f45' : '#3b3846', fb = room.lit ? '#63583f' : '#373442';
