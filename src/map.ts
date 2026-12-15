@@ -131,6 +131,48 @@ export function roomDistances(run: Run, from: number): Map<number, { d: number; 
   return out;
 }
 
+/**
+ * 抬棺一趟到得了哪些房間，以及怎麼走（依序經過的門）。
+ * 已點亮的房間可以直接穿過去；未點亮或還沒去過的房間只能當終點。路線取經過房間最少的。
+ */
+export function carryRoutes(run: Run): Map<number, Dir4[]> {
+  const out = new Map<number, Dir4[]>();
+  const queue: [number, Dir4[]][] = [[run.cur, []]];
+  while (queue.length) {
+    const [id, path] = queue.shift()!;
+    for (const d of ['n', 'e', 'w', 's'] as Dir4[]) {
+      const to = run.rooms[id].doors[d];
+      if (to === undefined || to === run.cur || out.has(to)) continue;
+      const p = [...path, d];
+      out.set(to, p);
+      if (run.rooms[to].lit) queue.push([to, p]);
+    }
+  }
+  return out;
+}
+
+/** 選去向時游標先停在哪：還沒去過的 → 未點亮的 → 已點亮的；同一類取最近的，一樣近取最深的 */
+export function defaultDest(run: Run, routes: Map<number, Dir4[]>): number | null {
+  const rank = (id: number) => { const r = run.rooms[id]; return (r.opened ? (r.lit ? 2 : 1) : 0) * 10000 + routes.get(id)!.length * 100 - r.row; };
+  let best: number | null = null;
+  for (const id of routes.keys()) if (best === null || rank(id) < rank(best)) best = id;
+  return best;
+}
+
+/** 游標從 from 往 d 方向推，跳到那個方向最近的可選房間（偏離直線的距離加重計算）。沒有就回傳 null */
+export function nextDest(run: Run, ids: Iterable<number>, from: number, d: Dir4): number | null {
+  const a = run.rooms[from];
+  let best: number | null = null, bs = Infinity;
+  for (const id of ids) {
+    const r = run.rooms[id], dc = r.col - a.col, dr = r.row - a.row;
+    const main = d === 'n' ? dr : d === 's' ? -dr : d === 'e' ? dc : -dc;
+    if (main <= 0) continue;
+    const s = main + 2 * Math.abs(d === 'n' || d === 's' ? dc : dr);
+    if (s < bs) { bs = s; best = id; }
+  }
+  return best;
+}
+
 /** 褻瀆 = Σ（已開啟但未點亮的房間 × 深度權重）[佔位公式] */
 export function desecration(run: Run): number {
   let s = 0;

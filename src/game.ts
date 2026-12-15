@@ -5,7 +5,7 @@ import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
-import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat, tagRoom } from './map';
+import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat, tagRoom, carryRoutes, defaultDest, nextDest } from './map';
 import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
@@ -69,7 +69,8 @@ export const G = {
   warn: [] as { door: Dir4; n: number }[],
   banner: { s: '', t: 0 },
   prompt: '',
-  trans: null as null | { t: number; to: number; via: Dir4; done: boolean; bx: number; by: number },
+  // out：從目前房間哪一側抬出去；via：最後從哪個方向進到目的地（穿過好幾間時兩者可能不同）
+  trans: null as null | { t: number; to: number; out: Dir4; via: Dir4; done: boolean; bx: number; by: number },
   carry: null as null | { x: number; y: number; horiz: boolean }, // 抬棺動畫中聖棺的位置和擺向
   overWhy: '', overWord: '', endT: 0,
   stat: newStat(),   // 這間房這一場戰鬥的數據
@@ -77,7 +78,7 @@ export const G = {
   lavaT: 0,          // 站在岩漿上：距離下一次受傷還有幾秒（不在岩漿上時是 -1）
   mode: 'normal',    // 遊戲模式：決定敗北、打完一間房時走哪一套流程（見 MODES）
   prepAt: -9, // 進入整備階段的時間；剛打完的瞬間不接受互動，避免連打 A 誤觸
-  mapPick: null as null | { to: number; via: Dir4 }, // 出門確認：地圖上標出要去的房間
+  mapPick: null as null | { to: number; path: Dir4[] }, // 出門確認：要去的房間，和依序經過的門
   mapChoose: false,         // 從聖棺開的地圖：可以用方向改選要去哪一間
   mapT: 0,
   hasSave: loadRun() !== null,
@@ -1223,12 +1224,12 @@ function prepTick() {
       G.prompt = best.item!.washed ? `A：撿起 ${d.name}` : `A：查看聖物「${d.verse}」`;
       if (input.aP && ready) openRelics('pick', best.item!);
     } else if (best.kind === 'coffin') {
-      // 和聖棺互動：開地圖選下一個目的地，預設選最深的那個方向
-      const dirs = (['n', 'e', 'w', 's'] as Dir4[]).filter(d => room.doors[d] !== undefined);
-      if (dirs.length) {
+      // 和聖棺互動：開地圖選目的地，已點亮的房間可以一路穿過去
+      const routes = carryRoutes(run), first = defaultDest(run, routes);
+      if (first !== null) {
         G.prompt = 'A：抬棺，選擇去向';
         if (input.aP && ready) {
-          G.mapPick = { to: room.doors[dirs[0]]!, via: dirs[0] }; G.mapChoose = true;
+          G.mapPick = { to: first, path: routes.get(first)! }; G.mapChoose = true;
           G.mapT = 0; G.screen = 'map'; sfx.cue();
         }
       }
@@ -1236,7 +1237,7 @@ function prepTick() {
       const to = run.rooms[room.doors[best.dir!]!];
       G.prompt = `A：抬棺前往 深度 ${to.row + 1}${to.opened ? (to.lit ? '（已點亮）' : '（未點亮）') : '（未開啟）'}`;
       // 出門要確認：先開地圖標出目的地，再按一次 A 才走
-      if (input.aP && ready) { G.mapPick = { to: to.id, via: best.dir! }; G.mapChoose = false; G.mapT = 0; G.screen = 'map'; sfx.cue(); }
+      if (input.aP && ready) { G.mapPick = { to: to.id, path: [best.dir!] }; G.mapChoose = false; G.mapT = 0; G.screen = 'map'; sfx.cue(); }
     }
   }
   if (changed) saveRun(run);
@@ -1473,17 +1474,18 @@ export function update(dt: number) {
     g.mapT += dt;
     if (g.mapPick && g.mapChoose && g.nav >= 0 && g.nav % 2 === 0) {
       // 從聖棺開的：推方向改選。地圖上方是深處，所以上＝北
-      const via = (['e', 's', 'w', 'n'] as Dir4[])[g.nav / 2];
-      const to = cur().doors[via];
-      if (to !== undefined) { g.mapPick = { to, via }; sfx.cue(); } else sfx.deny();
+      const dir = (['e', 's', 'w', 'n'] as Dir4[])[g.nav / 2];
+      const routes = carryRoutes(g.run!), to = nextDest(g.run!, routes.keys(), g.mapPick.to, dir);
+      if (to !== null) { g.mapPick = { to, path: routes.get(to)! }; sfx.cue(); } else sfx.deny();
     }
     if (g.mapPick) {
       // 出門確認：A 確認、B 或選單鍵取消。剛開啟的一瞬間不收 A，避免連按直接確認
       if (input.aP && g.mapT > 0.35 && input.aGap > 0.4) {
         // 抬棺出發：聖人站到聖棺前面（要去的那一側），帶著它一步一步走
         const c0 = coffinPx(cur());
-        g.trans = { t: 0, to: g.mapPick.to, via: g.mapPick.via, done: false, bx: c0.x, by: c0.y };
-        g.carry = { x: c0.x, y: c0.y, horiz: g.mapPick.via === 'e' || g.mapPick.via === 'w' };
+        const path = g.mapPick.path, out = path[0];
+        g.trans = { t: 0, to: g.mapPick.to, out, via: path[path.length - 1], done: false, bx: c0.x, by: c0.y };
+        g.carry = { x: c0.x, y: c0.y, horiz: out === 'e' || out === 'w' };
         g.p.st = 'idle'; g.prompt = '';
         g.mapPick = null; g.screen = 'play'; sfx.door();
       } else if (input.bP || input.startP || input.selectP) { g.mapPick = null; g.screen = 'play'; }
@@ -1499,7 +1501,7 @@ export function update(dt: number) {
       // 一步＝前半段往前挪、後半段停住；走完三步才轉暗
       const tt = Math.min(tr.t, walk), k = Math.floor(tt / CARRY.stepT);
       const off = (Math.min(CARRY.steps, k) + (k < CARRY.steps ? Math.min(1, (tt - k * CARRY.stepT) / (CARRY.stepT * 0.5)) : 0)) * CARRY.stepLen;
-      const ox = -INWARD[tr.via][0], oy = -INWARD[tr.via][1];
+      const ox = -INWARD[tr.out][0], oy = -INWARD[tr.out][1];
       g.carry = { x: tr.bx + ox * off, y: tr.by + oy * off, horiz: ox !== 0 };
       g.p.x = g.carry.x + ox * 17; g.p.y = g.carry.y + oy * 17; g.p.dir = snap8(ox, oy);
       if (k > before && k <= CARRY.steps) sfx.step();

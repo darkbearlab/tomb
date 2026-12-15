@@ -6,7 +6,7 @@ import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, rel
 import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
-import { Dir4, desecration } from './map';
+import { Dir4, desecration, carryRoutes } from './map';
 
 type Ctx = CanvasRenderingContext2D;
 const FONT = '-apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif';
@@ -618,6 +618,16 @@ function drawMap(c: Ctx) {
       rect(c, Math.min(a.x, b.x) - 1, Math.min(a.y, b.y) - 1, Math.abs(a.x - b.x) + 2, Math.abs(a.y - b.y) + 2, '#6b6680');
     }
   }
+  // 抬棺路線：從目前位置沿著經過的門畫到目的地
+  if (pick) {
+    let at = run.rooms[run.cur];
+    for (const d of pick.path) {
+      const nx = run.rooms[at.doors[d]!], a = cell(at), b = cell(nx);
+      rect(c, Math.min(a.x, b.x) - 1.5, Math.min(a.y, b.y) - 1.5, Math.abs(a.x - b.x) + 3, Math.abs(a.y - b.y) + 3, '#ffcf5a');
+      at = nx;
+    }
+  }
+  const routes = pick && G.mapChoose ? carryRoutes(run) : null;
   for (const r of run.rooms) {
     const known = r.opened || Object.values(r.doors).some(id => run.rooms[id].opened);
     if (!known) continue;
@@ -637,7 +647,7 @@ function drawMap(c: Ctx) {
       c.strokeRect(Math.round(p.x - bw / 2) - 1.5, Math.round(p.y - bh / 2) - 1.5, bw + 3, bh + 3);
     }
     // 從聖棺選去向時，其他可以去的房間用暗金框標出來
-    if (pick && G.mapChoose && r.id !== pick.to && Object.values(run.rooms[run.cur].doors).includes(r.id)) {
+    if (pick && r.id !== pick.to && routes?.has(r.id)) {
       c.strokeStyle = '#8a7434'; c.lineWidth = 1;
       c.strokeRect(Math.round(p.x - bw / 2) - 1.5, Math.round(p.y - bh / 2) - 1.5, bw + 3, bh + 3);
     }
@@ -655,7 +665,7 @@ function drawMap(c: Ctx) {
   if (pick) {
     const to = run.rooms[pick.to];
     const state = to.opened ? (to.lit ? '已點亮' : '打過、未點亮') : '還沒去過';
-    text(c, `金框＝要去的房間：深度 ${to.row + 1}・${state}`, W / 2, ly + 26, 9, '#ffe9a8', 'center');
+    text(c, `金框＝要去的房間：深度 ${to.row + 1}・${state}${pick.path.length > 1 ? `・穿過 ${pick.path.length - 1} 間` : ''}`, W / 2, ly + 26, 9, '#ffe9a8', 'center');
     text(c, G.mapChoose ? '推方向改選　A：出發　B：取消' : 'A：確認出發　　B：取消', W / 2, ly + 42, 11, '#fff', 'center');
   } else {
     text(c, '未點亮的房間會在每場戰鬥派出援軍', W / 2, ly + 26, 8, '#8f897a', 'center');
