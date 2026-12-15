@@ -1,4 +1,4 @@
-import { TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED } from './config';
+import { CARRY, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -89,8 +89,9 @@ export function render(c: Ctx) {
   c.globalAlpha = padActive() ? 0.3 : 1; drawControls(c); c.globalAlpha = 1;
 
   if (G.trans) {
-    const t = G.trans.t;
-    c.globalAlpha = t < 0.25 ? t / 0.25 : 1 - (t - 0.25) / 0.25;
+    // 先走完抬棺的三步，才轉暗、換房間、再轉亮
+    const t = G.trans.t - CARRY.steps * CARRY.stepT, f = CARRY.fade;
+    c.globalAlpha = Math.max(0, t < f ? t / f : 1 - (t - f) / f);
     rect(c, 0, 0, W, H, '#000');
     c.globalAlpha = 1;
   }
@@ -217,11 +218,20 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
 
   // 聖棺
   const cf = G.coffinFlash > 0;
-  rect(c, kx - 7, ky - 11, 14, 22, cf ? '#fff' : '#8a6a3a');
-  rect(c, kx - 5, ky - 9, 10, 18, cf ? '#fff' : '#c9a84a');
-  rect(c, kx - 5, ky + 6, 10, 3, cf ? '#fff' : coffin().col); // 底部一條顏色：哪一具聖棺
-  rect(c, kx - 1, ky - 6, 2, 10, '#5a4320');
-  rect(c, kx - 3, ky - 3, 6, 2, '#5a4320');
+  if (G.carry && G.carry.horiz) {
+    // 抬著往左右走：聖棺橫過來
+    rect(c, kx - 11, ky - 7, 22, 14, '#8a6a3a');
+    rect(c, kx - 9, ky - 5, 18, 10, '#c9a84a');
+    rect(c, kx - 9, ky + 2, 18, 3, coffin().col);
+    rect(c, kx - 6, ky - 1, 10, 2, '#5a4320');
+    rect(c, kx - 3, ky - 3, 2, 6, '#5a4320');
+  } else {
+    rect(c, kx - 7, ky - 11, 14, 22, cf ? '#fff' : '#8a6a3a');
+    rect(c, kx - 5, ky - 9, 10, 18, cf ? '#fff' : '#c9a84a');
+    rect(c, kx - 5, ky + 6, 10, 3, cf ? '#fff' : coffin().col); // 底部一條顏色：哪一具聖棺
+    rect(c, kx - 1, ky - 6, 2, 10, '#5a4320');
+    rect(c, kx - 3, ky - 3, 6, 2, '#5a4320');
+  }
 
   // 敵人
   for (const e of G.enemies) {

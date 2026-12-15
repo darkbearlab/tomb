@@ -10,7 +10,7 @@
 // 模板只畫牆內的範圍，寬高是房間格數各減 2。進房間前會隨機左右、上下鏡射，
 // 然後把門口、燈台、聖泉的位置強制清成地板。
 
-import { TILE, SIZES, SizeK } from './config';
+import { TILE, SIZES, SizeK, type RTag } from './config';
 import type { Room, Dir4 } from './map';
 
 export const T_FLOOR = '.', T_WALL = '#', T_BREAK = 'x', T_PIT = 'o';
@@ -437,6 +437,20 @@ export function nextStep(room: Room, x: number, y: number, gx: number, gy: numbe
     if (sideBlocked) return { x: cx, y: cy };
   }
   return { x: bx * TILE + TILE / 2, y: by * TILE + TILE / 2 };
+}
+
+/** 依大小和格局內容貼地形標籤 */
+export function roomTags(room: Room): RTag[] {
+  const all = room.grid.join('');
+  const n = (ch: string) => all.split(ch).length - 1;
+  const tags: RTag[] = [];
+  if (room.size === 'S') tags.push('tight');
+  if (room.size === 'L') tags.push('vast');
+  if (n(T_PIT) >= 4) tags.push('pits');
+  if (n(T_BREAK) >= 3) tags.push('cover');
+  if (n(T_WALL) >= 6) tags.push('walled');
+  if (n(T_PIT) + n(T_BREAK) + n(T_WALL) <= 4) tags.push('open');
+  return tags;
 }
 
 /** 門口內側那一格的方向（給其他模組判斷門在哪） */

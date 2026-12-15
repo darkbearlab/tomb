@@ -1,6 +1,7 @@
 import { SIZES, SizeK, PLAYER_HP, COFFIN_HP } from './config';
 import { Held, coffinDef } from './relics';
-import { buildLayout } from './layout';
+import { buildLayout, roomTags } from './layout';
+import { SIZES as SZ, WAVE as WV, type RTag } from './config';
 
 export type Dir4 = 'n' | 'e' | 's' | 'w';
 export const OPP: Record<Dir4, Dir4> = { n: 's', s: 'n', e: 'w', w: 'e' };
@@ -21,6 +22,8 @@ export interface Room {
   grid: string[]; // 牆內的格局，一列一個字串（格子種類見 layout.ts）
   cx: number; cy: number; // 聖棺所在的格子（含牆的座標）
   font: number; // 洗滌點（聖泉）：0 沒有、1 可用、2 已經用過
+  tags: RTag[];   // 地形標籤，決定哪些敵人會出現、權重多少
+  budget: number; // 這間房一波敵人的預算
 }
 
 export interface Run {
@@ -49,7 +52,7 @@ export function newRun(depth: number, breadth: number, saintId = 'dash', coffinI
       rooms.push({
         id: r * breadth + c, row: r, col: c,
         size: sizes[Math.floor(rnd() * sizes.length)],
-        doors: {}, opened: false, lit: false, looted: false, items: [], font: 0, grid: [], cx: 0, cy: 0,
+        doors: {}, opened: false, lit: false, looted: false, items: [], font: 0, grid: [], cx: 0, cy: 0, tags: [], budget: 0,
       });
 
   const at = (r: number, c: number) => rooms[r * breadth + c];
@@ -86,7 +89,7 @@ export function newRun(depth: number, breadth: number, saintId = 'dash', coffinI
 
   start.size = 'S';
   start.opened = true;
-  for (const r of rooms) buildLayout(r, rnd);
+  for (const r of rooms) { buildLayout(r, rnd); tagRoom(r); }
 
   // 洗滌點：放在「不是往上走最短路線」的房間，鼓勵繞路探索。
   // 每兩層深度保證至少一個，起點沒有。
@@ -128,3 +131,9 @@ export function desecration(run: Run): number {
 }
 
 export const roomPx = (room: Room) => ({ rw: SIZES[room.size].w * 16, rh: SIZES[room.size].h * 16 });
+
+/** 幫房間貼上地形標籤、算出預算（開局時、以及讀到舊存檔缺這兩欄時用） */
+export function tagRoom(r: Room) {
+  r.tags = roomTags(r);
+  r.budget = Math.round(SZ[r.size].budget + r.row * WV.depthBudget);
+}

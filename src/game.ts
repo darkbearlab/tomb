@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED,
+  AURA_R, EDEF, EType, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, type RTag,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
@@ -62,7 +62,8 @@ export const G = {
   warn: [] as { door: Dir4; n: number }[],
   banner: { s: '', t: 0 },
   prompt: '',
-  trans: null as null | { t: number; to: number; via: Dir4; done: boolean },
+  trans: null as null | { t: number; to: number; via: Dir4; done: boolean; bx: number; by: number },
+  carry: null as null | { x: number; y: number; horiz: boolean }, // 抬棺動畫中聖棺的位置和擺向
   overWhy: '', endT: 0,
   prepAt: -9, // 進入整備階段的時間；剛打完的瞬間不接受互動，避免連打 A 誤觸
   mapPick: null as null | { to: number; via: Dir4 }, // 出門確認：地圖上標出要去的房間
@@ -104,7 +105,8 @@ export function relicRows() {
 export const cur = (): Room => G.run!.rooms[G.run!.cur];
 export const dims = () => roomPx(cur());
 /** 聖棺中心的像素座標（每個房間的格局自己決定棺位） */
-export const cpos = () => coffinPx(cur());
+/** 聖棺的位置。抬棺出發的動畫中跟著 G.carry 走 */
+export const cpos = () => G.carry ?? coffinPx(cur());
 
 /** 讓物體留在房間裡、推出障礙物和聖棺。fly = 會飛（坑擋不住） */
 function solve(o: { x: number; y: number }, r: number, fly = false) {
@@ -253,11 +255,31 @@ function enterRoom(to: number, via: Dir4) {
 
 // ───────────── 波次 ─────────────
 
-function pickTypes(n: number, depth: number): EType[] {
-  const pool: EType[] = [];
-  for (const t of Object.keys(EDEF) as EType[])
-    if (depth >= EDEF[t].minDepth) for (let i = 0; i < EDEF[t].weight; i++) pool.push(t);
-  return Array.from({ length: n }, () => pool[Math.floor(Math.random() * pool.length)]);
+/**
+ * 抽一波敵人：在預算內一隻一隻抽，直到剩下的預算買不起任何一種、或數量到上限為止。
+ * 能不能出現看深度和房間標籤（needs／avoid）；機率看權重，房間有敵人喜歡的標籤就加乘（likes）。
+ */
+export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
+  const out: EType[] = [];
+  let left = budget;
+  while (out.length < WAVE.cap) {
+    const opts: [EType, number][] = [];
+    let total = 0;
+    for (const t of Object.keys(EDEF) as EType[]) {
+      const d = EDEF[t];
+      if (depth < d.minDepth || d.cost > left) continue;
+      if (!d.needs.every(x => tags.includes(x)) || d.avoid.some(x => tags.includes(x))) continue;
+      let w = d.weight;
+      for (const x of tags) w *= d.likes[x] ?? 1;
+      opts.push([t, w]); total += w;
+    }
+    if (!opts.length) break;
+    let roll = Math.random() * total, pick = opts[0][0];
+    for (const [t, w] of opts) { roll -= w; if (roll <= 0) { pick = t; break; } }
+    out.push(pick); left -= EDEF[pick].cost;
+  }
+  if (!out.length) out.push('grunt'); // 預算再少也至少來一隻
+  return out;
 }
 
 function startCombat() {
@@ -269,8 +291,7 @@ function startCombat() {
 
   // 第 0 波：未點亮的房間本身有原生敵人
   if (!room.lit) {
-    const n = Math.min(WAVE.cap, Math.round((SIZES[room.size].base + WAVE.nativeBonus) * (1 + WAVE.nativeDes * des)));
-    waves.push({ dist: 0, groups: [{ door: null, types: pickTypes(n, depth) }] });
+    waves.push({ dist: 0, groups: [{ door: null, types: pickWave(room.budget * (1 + WAVE.nativeDes * des), depth, room.tags) }] });
   }
   // 之後：其他已開啟未點亮的房間，依距離由近到遠各派一波
   const dist = roomDistances(run, room.id);
@@ -279,9 +300,9 @@ function startCombat() {
     if (!r.opened || r.lit || r.id === room.id) continue;
     const info = dist.get(r.id);
     if (!info) continue;
-    const n = Math.min(WAVE.cap, Math.round(SIZES[r.size].base * (1 + WAVE.farDes * des)));
+    // 援軍是那間房派來的：用那間房的預算（打折）、深度和標籤
     if (!byD.has(info.d)) byD.set(info.d, []);
-    byD.get(info.d)!.push({ door: info.first, types: pickTypes(n, depth) });
+    byD.get(info.d)!.push({ door: info.first, types: pickWave(r.budget * WAVE.farShare * (1 + WAVE.farDes * des), r.row + 1, r.tags) });
   }
   for (const d of [...byD.keys()].sort((a, b) => a - b)) waves.push({ dist: d, groups: byD.get(d)! });
 
@@ -1208,7 +1229,11 @@ export function update(dt: number) {
     if (g.mapPick) {
       // 出門確認：A 確認、B 或選單鍵取消。剛開啟的一瞬間不收 A，避免連按直接確認
       if (input.aP && g.mapT > 0.35 && input.aGap > 0.4) {
-        g.trans = { t: 0, to: g.mapPick.to, via: g.mapPick.via, done: false };
+        // 抬棺出發：聖人站到聖棺前面（要去的那一側），帶著它一步一步走
+        const c0 = coffinPx(cur());
+        g.trans = { t: 0, to: g.mapPick.to, via: g.mapPick.via, done: false, bx: c0.x, by: c0.y };
+        g.carry = { x: c0.x, y: c0.y, horiz: g.mapPick.via === 'e' || g.mapPick.via === 'w' };
+        g.p.st = 'idle'; g.prompt = '';
         g.mapPick = null; g.screen = 'play'; sfx.door();
       } else if (input.bP || input.startP || input.selectP) { g.mapPick = null; g.screen = 'play'; }
     } else if (input.startP || input.selectP || input.aP || input.bP) g.screen = 'play';
@@ -1216,9 +1241,20 @@ export function update(dt: number) {
   }
 
   if (g.trans) {
-    g.trans.t += dt;
-    if (!g.trans.done && g.trans.t >= 0.25) { g.trans.done = true; enterRoom(g.trans.to, g.trans.via); }
-    if (g.trans && g.trans.t >= 0.5) g.trans = null;
+    const tr = g.trans, walk = CARRY.steps * CARRY.stepT;
+    const before = Math.floor(Math.min(tr.t, walk) / CARRY.stepT);
+    tr.t += dt;
+    if (!tr.done) {
+      // 一步＝前半段往前挪、後半段停住；走完三步才轉暗
+      const tt = Math.min(tr.t, walk), k = Math.floor(tt / CARRY.stepT);
+      const off = (Math.min(CARRY.steps, k) + (k < CARRY.steps ? Math.min(1, (tt - k * CARRY.stepT) / (CARRY.stepT * 0.5)) : 0)) * CARRY.stepLen;
+      const ox = -INWARD[tr.via][0], oy = -INWARD[tr.via][1];
+      g.carry = { x: tr.bx + ox * off, y: tr.by + oy * off, horiz: ox !== 0 };
+      g.p.x = g.carry.x + ox * 17; g.p.y = g.carry.y + oy * 17; g.p.dir = snap8(ox, oy);
+      if (k > before && k <= CARRY.steps) sfx.step();
+      if (tr.t >= walk + CARRY.fade) { tr.done = true; g.carry = null; enterRoom(tr.to, tr.via); }
+    }
+    if (tr.t >= walk + CARRY.fade * 2) g.trans = null;
     return;
   }
   // 戰鬥中兩顆選單鍵都只是暫停；整備階段才看得到地圖

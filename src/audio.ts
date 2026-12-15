@@ -35,6 +35,7 @@ export function buzz(ms: number) {
 
 export const sfx = {
   swing: () => beep(520, 0.05, 'square', 0.03, -200),
+  step: () => beep(95, 0.06, 'square', 0.035, -30), // 抬棺的腳步
   heavy: () => beep(300, 0.12, 'sawtooth', 0.05, -180),
   hit: () => { beep(190, 0.07, 'square', 0.06, -60); buzz(10); },
   kill: () => beep(140, 0.14, 'square', 0.06, -90),
