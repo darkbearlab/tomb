@@ -1,8 +1,8 @@
 import { bumpLayout } from './layout';
 import { view } from './view';
-import { VIEW_W } from './config';
+import { VIEW_W, TEST } from './config';
 import { initInput, endFrame, pollPad } from './input';
-import { update, G, openMenu } from './game';
+import { update, G, openMenu, startTest } from './game';
 import { render } from './render';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -48,5 +48,6 @@ document.addEventListener('visibilitychange', () => {
 });
 
 (window as any).__G = G; // 除錯用
+if (TEST.on) startTest(); // 從編輯器按「試玩」開的
 (window as unknown as { __step: (n: number) => void }).__step = n => { for (let i = 0; i < n; i++) { update(STEP); endFrame(); } }; // 測試用：直接推進 n 格，不用等畫面
 (window as unknown as { __bump: () => void }).__bump = bumpLayout; // 測試用：手動改了格局之後讓尋路快取失效

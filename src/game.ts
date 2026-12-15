@@ -1,16 +1,16 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, LAVA, type RTag,
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, LAVA, TEST, TESTROOM_KEY, type SizeK, type RTag,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
-import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat } from './map';
-import { saveRun, loadRun, clearRun } from './save';
+import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat, tagRoom } from './map';
+import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
-  T_FLOOR, T_BREAK, T_LAVA, type Mover } from './layout';
+  T_FLOOR, T_BREAK, T_LAVA, type Mover, applyTemplate, templateError } from './layout';
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
@@ -242,6 +242,30 @@ export function startNew() {
   placePlayer();
   G.screen = 'play';
   startCombat();
+}
+
+/** 試玩模式：用編輯器交過來的模板當第一間房，直接開打。回傳有沒有成功 */
+export function startTest(): boolean {
+  let t: { size: SizeK; rows: string[] } | null = null;
+  try { t = JSON.parse(localStorage.getItem(TESTROOM_KEY) ?? 'null'); } catch { /* 讀不到就當沒有 */ }
+  if (!t || !(t.size in SIZES) || templateError(t.size, t.rows)) return false;
+  setSaveDisabled(true); G.hasSave = false;
+  const si = SAINTS.findIndex(x => x.id === TEST.saint), ci = COFFINS.findIndex(x => x.id === TEST.coffin);
+  if (si >= 0) G.pick.saint = si;
+  if (ci >= 0) G.pick.coffin = ci;
+  // 兩層深、一間寬：第一間是要試的房間，後面還有一間，所以打完會回到整備而不是直接破關
+  G.run = newRun(2, 1, SAINTS[G.pick.saint].id, COFFINS[G.pick.coffin].id);
+  const room = cur();
+  room.size = t.size; applyTemplate(room, t.rows); tagRoom(room);
+  if (TEST.budget > 0) room.budget = TEST.budget;
+  bumpLayout();
+  G.now = 0;
+  recalc();
+  resetRoomState();
+  placePlayer();
+  G.screen = 'play';
+  startCombat();
+  return true;
 }
 
 export function resume() {

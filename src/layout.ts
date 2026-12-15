@@ -307,31 +307,62 @@ export const TEMPLATES: Record<SizeK, string[][]> = {
   ],
 };
 
-/** 幫房間挑一個模板並鏡射，寫進 room.grid（牆內範圍）和 room.cx／cy（聖棺的格子座標，含牆） */
-export function buildLayout(room: Room, rnd: () => number, plain = false) {
+/** 模板可以用的字元 */
+export const TILE_CHARS = [T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA, 'C'];
+
+/** 檢查一份模板：大小對不對、字元認不認得、聖棺是不是剛好一個。沒問題回傳空字串 */
+export function templateError(size: SizeK, rows: unknown): string {
+  const { w, h } = SIZES[size];
+  if (!Array.isArray(rows) || rows.length !== h - 2) return `要有 ${h - 2} 列`;
+  let coffins = 0;
+  for (const r of rows) {
+    if (typeof r !== 'string' || r.length !== w - 2) return `每列要有 ${w - 2} 格`;
+    for (const ch of r) { if (!TILE_CHARS.includes(ch)) return `不認得的字元「${ch}」`; if (ch === 'C') coffins++; }
+  }
+  return coffins === 1 ? '' : `聖棺要剛好一個（現在 ${coffins} 個）`;
+}
+
+/** 進房間前一定會被清成地板的格子：四個方向門口各 2×2、左上角（燈台）、右上角（聖泉）。座標是牆內的 */
+export function forcedClear(iw: number, ih: number): [number, number][] {
+  const out: [number, number][] = [];
+  const mx = iw / 2 - 1, my = ih / 2 - 1;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++)
+    out.push([mx + i, j], [mx + i, ih - 1 - j], [j, my + i], [iw - 1 - j, my + i]);
+  out.push([0, 0], [1, 0], [0, 1], [iw - 1, 0], [iw - 2, 0], [iw - 1, 1]);
+  return out;
+}
+
+/** 把一份模板（不再鏡射）套到房間上：寫進 room.grid（牆內範圍）和 room.cx／cy（聖棺的格子座標，含牆） */
+export function applyTemplate(room: Room, rows: string[]) {
   const { w, h } = SIZES[room.size];
   const iw = w - 2, ih = h - 2;
-  const list = TEMPLATES[room.size].filter(t => t.length === ih && t.every(r => r.length === iw));
-  let rows = (plain ? list[0] : list[Math.floor(rnd() * list.length)]).slice();
-  if (rnd() < 0.5) rows = rows.map(r => [...r].reverse().join(''));
-  if (rnd() < 0.5) rows.reverse();
-
   const g = rows.map(r => [...r]);
   let cx = Math.floor(iw / 2), cy = Math.floor(ih / 2);
   for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) if (g[y][x] === 'C') { cx = x; cy = y; g[y][x] = T_FLOOR; }
-
-  // 強制清空：四個方向門口各 2×2 格、左上角（燈台）、右上角（聖泉）
-  const clear = (x: number, y: number) => { if (g[y] && g[y][x] !== undefined) g[y][x] = T_FLOOR; };
-  const mx = iw / 2 - 1, my = ih / 2 - 1;
-  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
-    clear(mx + i, j); clear(mx + i, ih - 1 - j);
-    clear(j, my + i); clear(iw - 1 - j, my + i);
-  }
-  clear(0, 0); clear(1, 0); clear(0, 1);
-  clear(iw - 1, 0); clear(iw - 2, 0); clear(iw - 1, 1);
-
+  for (const [x, y] of forcedClear(iw, ih)) if (g[y] && g[y][x] !== undefined) g[y][x] = T_FLOOR;
   room.grid = g.map(r => r.join(''));
   room.cx = cx + 1; room.cy = cy + 1;
+}
+
+// 編輯器存在這台電腦上的模板。勾了「加入遊戲抽選」的會和內建模板一起被抽到
+export interface SavedTemplate { id: string; name: string; size: SizeK; rows: string[]; use: boolean }
+export const TEMPLATE_KEY = 'tomb.templates.v1';
+export function loadSavedTemplates(): SavedTemplate[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(TEMPLATE_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter(t => t && t.size in SIZES && !templateError(t.size, t.rows)) : [];
+  } catch { return []; }
+}
+const custom = loadSavedTemplates().filter(t => t.use);
+
+/** 幫房間挑一個模板並鏡射 */
+export function buildLayout(room: Room, rnd: () => number, plain = false) {
+  const list = [...TEMPLATES[room.size], ...custom.filter(t => t.size === room.size).map(t => t.rows)]
+    .filter(t => !templateError(room.size, t));
+  let rows = (plain ? list[0] : list[Math.floor(rnd() * list.length)]).slice();
+  if (rnd() < 0.5) rows = rows.map(r => [...r].reverse().join(''));
+  if (rnd() < 0.5) rows.reverse();
+  applyTemplate(room, rows);
 }
 
 // ───────────── 查詢 ─────────────

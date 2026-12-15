@@ -3,11 +3,17 @@ import { tagRoom, newStat, type Run } from './map';
 // 地圖方向改過（往上是深入），舊存檔不相容，所以換新的 key
 const KEY = 'tomb.save.v7';
 
+// 試玩模式（從編輯器開的）不讀也不寫存檔，免得蓋掉正式的進度
+let off = false;
+export const setSaveDisabled = (v: boolean) => { off = v; };
+
 export function saveRun(run: Run) {
+  if (off) return;
   try { localStorage.setItem(KEY, JSON.stringify(run)); } catch { /* 無痕模式等情況下存不了，略過 */ }
 }
 
 export function loadRun(): Run | null {
+  if (off) return null;
   try {
     const s = localStorage.getItem(KEY);
     if (!s) return null;
@@ -20,5 +26,6 @@ export function loadRun(): Run | null {
 }
 
 export function clearRun() {
+  if (off) return;
   try { localStorage.removeItem(KEY); } catch { /* 同上 */ }
 }

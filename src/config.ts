@@ -164,6 +164,13 @@ export const massOf = (t: EType) => EDEF[t].still ? Infinity : EDEF[t].mass ?? E
 export const BODY = { chargeMass: 4, playerPush: 110 };
 export const atkKind = (t: EType): AtkKind => EDEF[t].atk ?? (EDEF[t].shot > 0 ? 'shot' : 'melee');
 
+/**
+ * 試玩模式：網址帶 ?testroom=1 時，直接用編輯器交過來的那張圖開一場戰鬥（不碰存檔）。
+ * 可以再加 saint=、coffin=、only=、budget= 指定角色、聖棺、敵人種類和預算
+ */
+export const TEST = { on: q.has('testroom'), saint: q.get('saint') ?? '', coffin: q.get('coffin') ?? '', budget: num('budget', 0) };
+export const TESTROOM_KEY = 'tomb.testroom';
+
 /** 測試用：網址加 ?only=charger,turret 就只會出這幾種敵人（不管深度和房間條件） */
 export const ONLY: EType[] | null = (() => {
   const list = (q.get('only') ?? '').split(',').filter(x => x in EDEF) as EType[];
