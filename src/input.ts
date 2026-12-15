@@ -29,6 +29,7 @@ export function layout() {
 }
 
 const DEAD = 7;
+const STICK_R = 26; // 搖桿可拖的半徑（乘上按鈕大小設定）
 const HYST = 0.14; // 弧度；超過交界這麼多才換方向，避免抖動
 
 function stickDir(dx: number, dy: number, cur: number): number {
@@ -44,7 +45,9 @@ function stickDir(dx: number, dy: number, cur: number): number {
 }
 
 type Role = 'stick' | 'btn' | 'none';
-const ptrs = new Map<number, { role: Role; x: number; y: number }>();
+// ox/oy：搖桿的中心。手指落下的地方就是中心，之後往哪邊拖才是方向
+const ptrs = new Map<number, { role: Role; x: number; y: number; ox: number; oy: number }>();
+const stick = { active: false, ox: 0, oy: 0, x: 0, y: 0 };
 const keys = new Set<string>();
 let touchDir = -1;
 
@@ -71,9 +74,17 @@ function keyDir(): number {
 
 function recompute() {
   const L = layout();
-  let sd = -1, a = false, b = false;
+  let sd = -1, a = false, b = false, hasStick = false;
   for (const p of ptrs.values()) {
-    if (p.role === 'stick') sd = stickDir(p.x - L.pad.x, p.y - L.pad.y, touchDir);
+    if (p.role === 'stick') {
+      // 拖超過搖桿半徑時，中心跟著手指走，回頭只要拖一小段就能換方向
+      const R = STICK_R * settings.btn;
+      const dx = p.x - p.ox, dy = p.y - p.oy, m = Math.hypot(dx, dy);
+      if (m > R) { p.ox = p.x - dx / m * R; p.oy = p.y - dy / m * R; }
+      sd = stickDir(p.x - p.ox, p.y - p.oy, touchDir);
+      stick.active = true; stick.ox = p.ox; stick.oy = p.oy; stick.x = p.x; stick.y = p.y;
+      hasStick = true;
+    }
     else if (p.role === 'btn') {
       const dA = Math.hypot(p.x - L.A.x, p.y - L.A.y);
       const dB = Math.hypot(p.x - L.B.x, p.y - L.B.y);
@@ -82,6 +93,7 @@ function recompute() {
     }
   }
   touchDir = sd;
+  if (!hasStick) stick.active = false;
   input.dir = sd >= 0 ? sd : keyDir();
   setA(a || keys.has('KeyJ') || keys.has('KeyZ'));
   setB(b || keys.has('KeyK') || keys.has('KeyX'));
@@ -104,7 +116,7 @@ export function initInput(el: HTMLElement) {
     else if (inRect(x, y, L.sta)) input.startP = true;
     else if (y > view.H * 0.5) role = x < view.W * 0.5 ? 'stick' : 'btn';
     else input.tapP = true;
-    ptrs.set(e.pointerId, { role, x, y });
+    ptrs.set(e.pointerId, { role, x, y, ox: x, oy: y });
     recompute();
   });
   el.addEventListener('pointermove', e => {
@@ -144,3 +156,5 @@ export function endFrame() {
 
 /** 目前搖桿被壓的方向（畫按鍵用） */
 export const stickState = () => touchDir;
+/** 搖桿目前的中心和手指位置（畫按鍵用） */
+export const stickVis = () => ({ ...stick, r: STICK_R * settings.btn });

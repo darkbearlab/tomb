@@ -1,6 +1,6 @@
 import { TILE, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, SWINGS, COMBO, MIRACLE_NEED, AURA_R, EDEF } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
-import { input, layout, stickState } from './input';
+import { input, layout, stickState, stickVis } from './input';
 import { G, cur, dims, doorPos, interactables, pauseButtons, COFFIN_R } from './game';
 import { settings } from './settings';
 import { Dir4, desecration } from './map';
@@ -264,14 +264,16 @@ function drawHud(c: Ctx) {
 function drawControls(c: Ctx) {
   const L = layout();
   const sd = input.dir >= 0 ? input.dir : stickState();
-  disc(c, L.pad.x, L.pad.y, L.pad.r, 'rgba(255,255,255,0.08)');
+  // 虛擬搖桿：手指落下的地方是中心，往哪邊拖才是方向。沒按的時候在預設位置顯示淡淡的提示
   const sc = settings.btn;
+  const sv = stickVis();
+  const bx = sv.active ? sv.ox : L.pad.x, by = sv.active ? sv.oy : L.pad.y;
+  disc(c, bx, by, sv.r + 12 * sc, sv.active ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)');
   for (let i = 0; i < 8; i++) {
-    const on = i === sd;
-    const r = L.pad.r - 9 * sc, t = Math.round(6 * sc);
-    rect(c, L.pad.x + DX[i] * r - t / 2, L.pad.y + DY[i] * r - t / 2, t, t, on ? '#fff' : 'rgba(255,255,255,0.25)');
+    const r = sv.r + 6 * sc, t = Math.round(4 * sc);
+    rect(c, bx + DX[i] * r - t / 2, by + DY[i] * r - t / 2, t, t, i === sd ? '#fff' : 'rgba(255,255,255,0.2)');
   }
-  disc(c, L.pad.x + (sd >= 0 ? DX[sd] * 12 * sc : 0), L.pad.y + (sd >= 0 ? DY[sd] * 12 * sc : 0), 13 * sc, 'rgba(255,255,255,0.22)');
+  disc(c, sv.active ? sv.x : bx, sv.active ? sv.y : by, 13 * sc, sv.active ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.16)');
 
   const prep = G.screen === 'play' && G.phase === 'prep';
   disc(c, L.A.x, L.A.y, L.A.r, input.a ? 'rgba(255,120,120,0.6)' : 'rgba(229,72,77,0.32)');

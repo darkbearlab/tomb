@@ -47,8 +47,8 @@ export const HEAL = 2; // 愛心／燭火道具各補一格
 export const PLAYER = {
   speed: 72,
   radius: 5,
-  dashSpeed: 270,
-  dashTime: 0.16,
+  dashSpeed: 190, // × dashTime ≈ 27 像素，不到兩格
+  dashTime: 0.14,
   dashCd: 0.45,
   hurtInv: 0.9,
   bulletTime: 2.2,
@@ -84,12 +84,15 @@ export const EDEF: Record<EType, {
   dmg: number; thP: number; thC: number; col: string; minDepth: number; weight: number; armor: boolean;
 }> = {
   // 偏好玩家的近戰
-  grunt: { hp: 3, spd: 38, r: 6, wind: 0.5, rec: 0.6, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false },
+  grunt: { hp: 3, spd: 28, r: 6, wind: 0.8, rec: 0.9, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false },
   // 偏好聖棺的重型
-  defiler: { hp: 5, spd: 24, r: 8, wind: 0.8, rec: 0.9, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true },
+  defiler: { hp: 5, spd: 18, r: 8, wind: 1.2, rec: 1.3, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true },
   // 遠程，略偏好聖棺
-  spitter: { hp: 2, spd: 30, r: 5, wind: 0.6, rec: 1.2, reach: 0, wid: 0, dmg: 1, thP: 5, thC: 7, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
+  spitter: { hp: 2, spd: 22, r: 5, wind: 1.0, rec: 1.6, reach: 0, wid: 0, dmg: 1, thP: 5, thC: 7, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
 };
+
+/** 遠程敵人的子彈速度（像素／秒） */
+export const PROJ_SPEED = 65;
 
 export const THREAT = { perDmg: 5, decay: 1.5 };
 

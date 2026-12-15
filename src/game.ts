@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, HEAL, SWINGS, COMBO, MIRACLE_NEED,
-  AURA_R, AURA_SLOW, EDEF, EType, THREAT, WAVE, DROP, CAM, VIEW_H,
+  AURA_R, AURA_SLOW, EDEF, EType, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED,
 } from './config';
 import { input } from './input';
 import { sfx } from './audio';
@@ -459,7 +459,7 @@ function strike(e: Enemy) {
   const dmg = d.dmg + Math.floor(cur().row / 5);
   const ux = DX[e.dir], uy = DY[e.dir];
   if (e.t === 'spitter') {
-    G.projs.push({ x: e.x + ux * 6, y: e.y + uy * 6, vx: ux * 90, vy: uy * 90, dmg });
+    G.projs.push({ x: e.x + ux * 6, y: e.y + uy * 6, vx: ux * PROJ_SPEED, vy: uy * PROJ_SPEED, dmg });
     return;
   }
   const inBox = (tx: number, ty: number, tr: number) => {
