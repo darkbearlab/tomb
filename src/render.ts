@@ -356,8 +356,17 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     else if ((d.push ?? 0) > 0) { c.strokeStyle = mk; c.lineWidth = 2; c.strokeRect(e.x - d.r + 1, e.y - d.r + 1, d.r * 2 - 2, d.r * 2 - 2); } // 擊退：粗框
     else if ((d.push ?? 0) < 0) { rect(c, e.x - 3, e.y - 1, 6, 2, mk); rect(c, e.x + 1, e.y - 3, 2, 3, mk); } // 拉近：鉤子
     if (e.st === 'charge') { c.globalAlpha = 0.35; rect(c, e.x - ux * 10 - d.r, e.y - uy * 10 - d.r, d.r * 2, d.r * 2, d.col); c.globalAlpha = 1; }
-    // 目前盯著誰：白點＝玩家，金點＝聖棺
-    rect(c, e.x - 1, e.y - d.r - 3, 2, 2, e.thP >= e.thC ? '#fff' : '#ffcf5a');
+    // 衝著聖棺來的敵人頭上有驚嘆號（這一下打到聖棺會扣燭火）；打玩家的沒有記號。
+    // 出手後目標就鎖定了，所以預告和衝撞中看 aim；還在走的時候看仇恨
+    const locked = e.st === 'windup' || e.st === 'charge';
+    if (kd !== 'summon' && (locked ? e.aim === 'c' : e.thP < e.thC)) {
+      const hx = Math.round(e.x), hy = Math.round(e.y - d.r - (d.fly ? 5 : 3));
+      // 預告中快閃，提醒這一下要來了
+      const on = !locked || Math.floor(performance.now() / 90) % 2 === 0;
+      rect(c, hx - 2, hy - 9, 4, 9, '#1c1a24');                       // 深色底，在亮的地板上也看得到
+      rect(c, hx - 1, hy - 8, 2, 4, on ? '#ffcf5a' : '#fff');
+      rect(c, hx - 1, hy - 3, 2, 2, on ? '#ffcf5a' : '#fff');
+    }
   }
 
   // 玩家
