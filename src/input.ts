@@ -59,6 +59,48 @@ const stick = { active: false, ox: 0, oy: 0, x: 0, y: 0 };
 const keys = new Set<string>();
 let touchDir = -1;
 
+// ───────────── 遊戲手把 ─────────────
+// 標準配置：左搖桿或十字鍵＝移動；下、左兩顆（Xbox 的 A/X、PS 的 ✕/□）＝A 攻擊；
+// 右、上兩顆（Xbox 的 B/Y、PS 的 ○/△）＝B；Start＝暫停選單；Select/Back＝地圖
+const PAD_DEAD = 0.35;
+const pad = { dir: -1, a: false, b: false, start: false, select: false, used: false };
+
+/** 每一格畫面開始時呼叫：讀手把狀態。手把沒有事件，只能自己輪詢 */
+export function pollPad() {
+  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  let dir = -1, a = false, b = false, start = false, select = false, any = false;
+  for (const g of list) {
+    if (!g || !g.connected) continue;
+    const on = (i: number) => !!g.buttons[i] && g.buttons[i].pressed;
+    const dx = (on(15) ? 1 : 0) - (on(14) ? 1 : 0), dy = (on(13) ? 1 : 0) - (on(12) ? 1 : 0);
+    if (dx || dy) dir = ((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8;
+    else {
+      const ax = g.axes[0] || 0, ay = g.axes[1] || 0;
+      if (Math.hypot(ax, ay) > PAD_DEAD) {
+        // 和觸控搖桿一樣有遲滯，方向交界處不會抖
+        const ang = Math.atan2(ay, ax);
+        let idx = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+        if (pad.dir >= 0 && idx !== pad.dir) {
+          const c = pad.dir * Math.PI / 4;
+          if (Math.abs(Math.atan2(Math.sin(ang - c), Math.cos(ang - c))) < Math.PI / 8 + HYST) idx = pad.dir;
+        }
+        dir = idx;
+      }
+    }
+    a = a || on(0) || on(2); b = b || on(1) || on(3);
+    start = start || on(9); select = select || on(8);
+    if (dir >= 0 || a || b || start || select) any = true;
+  }
+  if (start && !pad.start) input.startP = true;
+  if (select && !pad.select) input.selectP = true;
+  const changed = dir !== pad.dir || a !== pad.a || b !== pad.b;
+  pad.dir = dir; pad.a = a; pad.b = b; pad.start = start; pad.select = select;
+  if (any) { if (!pad.used) unlockAudio(); pad.used = true; }
+  if (changed) recompute();
+}
+/** 最近一次操作是不是來自手把（是的話畫面上的觸控按鈕會淡掉） */
+export const padActive = () => pad.used;
+
 function setA(v: boolean) {
   if (v && !input.a) {
     const t = performance.now() / 1000;
@@ -106,9 +148,10 @@ function recompute() {
   touchDir = sd;
   input.held = ptrs.size > 0;
   if (!hasStick) stick.active = false;
-  input.dir = sd >= 0 ? sd : keyDir();
-  setA(a || keys.has('KeyJ') || keys.has('KeyZ'));
-  setB(b || keys.has('KeyK') || keys.has('KeyX'));
+  const kd = keyDir();
+  input.dir = sd >= 0 ? sd : kd >= 0 ? kd : pad.dir;
+  setA(a || pad.a || keys.has('KeyJ') || keys.has('KeyZ'));
+  setB(b || pad.b || keys.has('KeyK') || keys.has('KeyX'));
 }
 
 const inRect = (x: number, y: number, r: { x: number; y: number; w: number; h: number }, pad = 7) =>
@@ -120,6 +163,7 @@ export function initInput(el: HTMLElement) {
   el.addEventListener('pointerdown', e => {
     e.preventDefault();
     unlockAudio();
+    pad.used = false;
     const { x, y } = pos(e);
     const L = layout();
     let role: Role = 'none';

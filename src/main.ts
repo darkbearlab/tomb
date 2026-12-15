@@ -1,7 +1,7 @@
 import { bumpLayout } from './layout';
 import { view } from './view';
 import { VIEW_W } from './config';
-import { initInput, endFrame } from './input';
+import { initInput, endFrame, pollPad } from './input';
 import { update, G, openMenu } from './game';
 import { render } from './render';
 
@@ -35,6 +35,7 @@ let last = performance.now(), acc = 0;
 function frame(t: number) {
   acc += Math.min(0.1, (t - last) / 1000);
   last = t;
+  pollPad();
   while (acc >= STEP) { update(STEP); endFrame(); acc -= STEP; }
   render(ctx);
   requestAnimationFrame(frame);

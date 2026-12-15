@@ -1,6 +1,6 @@
 import { TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
-import { input, layout, stickState, stickVis } from './input';
+import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
   saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear } from './game';
 import { T_WALL, T_BREAK, T_PIT } from './layout';
@@ -85,7 +85,8 @@ export function render(c: Ctx) {
     rect(c, 6, y - 9, W - 12, 18, 'rgba(0,0,0,0.6)');
     text(c, G.prompt, W / 2, y, 9, '#fff', 'center');
   }
-  drawControls(c);
+  // 用手把時觸控按鈕淡掉，不擋畫面（碰一下螢幕就恢復）
+  c.globalAlpha = padActive() ? 0.3 : 1; drawControls(c); c.globalAlpha = 1;
 
   if (G.trans) {
     const t = G.trans.t;
@@ -761,7 +762,8 @@ function drawLayoutEdit(c: Ctx) {
   // 可以放的範圍
   c.strokeStyle = 'rgba(255,233,168,0.35)'; c.lineWidth = 1;
   c.strokeRect(0.5, Math.round(H * 0.5) + 0.5, W - 1, Math.round(H * 0.5 - view.safeB - 22));
-  drawControls(c);
+  // 用手把時觸控按鈕淡掉，不擋畫面（碰一下螢幕就恢復）
+  c.globalAlpha = padActive() ? 0.3 : 1; drawControls(c); c.globalAlpha = 1;
   if (G.drag) {
     const b = layout()[G.drag];
     c.strokeStyle = '#ffe9a8'; c.lineWidth = 2;
