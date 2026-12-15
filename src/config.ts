@@ -16,8 +16,9 @@ export const BREADTH = num('breadth', 3);
 export type SizeK = 'S' | 'M' | 'L';
 /** 房間大小：格數（含牆）、點燈要的蠟燭數、生怪基數 [佔位] */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number }> = {
-  S: { w: 9, h: 9, cost: 1, base: 2 },
-  M: { w: 11, h: 12, cost: 2, base: 3 },
+  // 寬度一律 13 格，幾乎貼齊螢幕左右；大小差在高度
+  S: { w: 13, h: 9, cost: 1, base: 2 },
+  M: { w: 13, h: 12, cost: 2, base: 3 },
   L: { w: 13, h: 15, cost: 3, base: 4 },
 };
 

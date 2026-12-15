@@ -4,7 +4,8 @@ import {
 } from './config';
 import { input } from './input';
 import { sfx } from './audio';
-import { DX, DY, snap8, clamp } from './view';
+import { DX, DY, snap8, clamp, view } from './view';
+import { settings, setBtnScale, BTN_STEP } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
 import { saveRun, loadRun, clearRun } from './save';
 
@@ -23,6 +24,12 @@ export interface Wave { dist: number; groups: { door: Dir4 | null; types: EType[
 export interface Interactable { kind: 'brazier' | 'door'; x: number; y: number; dir?: Dir4 }
 
 export const COFFIN_R = 11;
+
+/** 暫停畫面上調按鈕大小的兩顆鍵的位置 */
+export function pauseButtons() {
+  const y = Math.round(view.H * 0.34) + 62;
+  return { y, minus: { x: view.W / 2 - 62, y }, plus: { x: view.W / 2 + 62, y } };
+}
 
 export const G = {
   screen: 'title' as Screen,
@@ -596,7 +603,15 @@ export function update(dt: number) {
     if (g.endT > 0.8 && (input.aP || input.tapP || input.startP)) g.screen = 'title';
     return;
   }
-  if (g.screen === 'pause') { if (input.startP || input.selectP) g.screen = 'play'; return; }
+  if (g.screen === 'pause') {
+    if (input.startP || input.selectP) { g.screen = 'play'; return; }
+    // 暫停畫面上的「按鈕大小」－／＋
+    const r = pauseButtons();
+    const hit = (b: { x: number; y: number }) => input.downP && Math.abs(input.downX - b.x) < 22 && Math.abs(input.downY - b.y) < 16;
+    if (hit(r.minus) || input.leftP) { setBtnScale(settings.btn - BTN_STEP); sfx.cue(); }
+    else if (hit(r.plus) || input.rightP) { setBtnScale(settings.btn + BTN_STEP); sfx.cue(); }
+    return;
+  }
   if (g.screen === 'map') { if (input.startP || input.selectP || input.aP || input.bP) g.screen = 'play'; return; }
 
   if (g.trans) {

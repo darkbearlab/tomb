@@ -1,6 +1,7 @@
 import type { Run } from './map';
 
-const KEY = 'tomb.save.v1';
+// 地圖方向改過（往上是深入），舊存檔不相容，所以換新的 key
+const KEY = 'tomb.save.v2';
 
 export function saveRun(run: Run) {
   try { localStorage.setItem(KEY, JSON.stringify(run)); } catch { /* 無痕模式等情況下存不了，略過 */ }

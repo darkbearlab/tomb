@@ -48,7 +48,8 @@ export function newRun(depth: number, breadth: number): Run {
   for (let r = 0; r < depth; r++)
     for (let c = 0; c < breadth; c++) {
       if (c + 1 < breadth && rnd() < 0.65) link(at(r, c), at(r, c + 1), 'e');
-      if (r + 1 < depth && rnd() < 0.55) link(at(r, c), at(r + 1, c), 's');
+      // 往上（北）的門通往更深的房間
+      if (r + 1 < depth && rnd() < 0.55) link(at(r, c), at(r + 1, c), 'n');
     }
 
   // 保證每個房間都走得到：把走不到的房間接到相鄰的可達房間
@@ -66,8 +67,8 @@ export function newRun(depth: number, breadth: number): Run {
       if (!seen.has(a.id)) continue;
       if (a.col + 1 < breadth && !seen.has(at(a.row, a.col + 1).id)) cand.push([a, at(a.row, a.col + 1), 'e']);
       if (a.col > 0 && !seen.has(at(a.row, a.col - 1).id)) cand.push([a, at(a.row, a.col - 1), 'w']);
-      if (a.row + 1 < depth && !seen.has(at(a.row + 1, a.col).id)) cand.push([a, at(a.row + 1, a.col), 's']);
-      if (a.row > 0 && !seen.has(at(a.row - 1, a.col).id)) cand.push([a, at(a.row - 1, a.col), 'n']);
+      if (a.row + 1 < depth && !seen.has(at(a.row + 1, a.col).id)) cand.push([a, at(a.row + 1, a.col), 'n']);
+      if (a.row > 0 && !seen.has(at(a.row - 1, a.col).id)) cand.push([a, at(a.row - 1, a.col), 's']);
     }
     const [a, b, d] = cand[Math.floor(rnd() * cand.length)];
     link(a, b, d);

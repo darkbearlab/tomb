@@ -1,7 +1,8 @@
 import { TILE, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, SWINGS, COMBO, MIRACLE_NEED, AURA_R, EDEF } from './config';
 import { view, DX, DY } from './view';
 import { input, layout, stickState } from './input';
-import { G, cur, dims, doorPos, interactables, COFFIN_R } from './game';
+import { G, cur, dims, doorPos, interactables, pauseButtons, COFFIN_R } from './game';
+import { settings } from './settings';
 import { Dir4, desecration } from './map';
 
 type Ctx = CanvasRenderingContext2D;
@@ -25,7 +26,8 @@ function disc(c: Ctx, x: number, y: number, r: number, col: string) {
 function roomOrigin() {
   const { W, H, safeT } = view;
   const { rw, rh } = dims();
-  const cy = Math.max(safeT + 22 + rh / 2, Math.round(H * 0.34));
+  // 上緣要讓開 HUD：往上的門是主要的前進方向，不能被蓋住
+  const cy = Math.max(safeT + 32 + rh / 2, Math.round(H * 0.34));
   return { ox: Math.floor((W - rw) / 2), oy: Math.round(cy - rh / 2), rw, rh };
 }
 
@@ -70,7 +72,17 @@ export function render(c: Ctx) {
   }
   if (G.flash > 0) { c.globalAlpha = Math.min(0.7, G.flash * 4); rect(c, 0, 0, W, H, '#fff'); c.globalAlpha = 1; }
 
-  if (G.screen === 'pause') overlay(c, '暫停', ['按選單鍵繼續']);
+  if (G.screen === 'pause') {
+    overlay(c, '暫停', ['按下方的選單鍵繼續']);
+    const b = pauseButtons();
+    text(c, '按鈕大小', W / 2, b.y - 20, 9, '#cfc9ba', 'center');
+    for (const [p, s] of [[b.minus, '－'], [b.plus, '＋']] as const) {
+      rect(c, p.x - 18, p.y - 12, 36, 24, 'rgba(255,255,255,0.18)');
+      text(c, s, p.x, p.y, 14, '#fff', 'center');
+    }
+    text(c, `${Math.round(settings.btn * 100)}%`, W / 2, b.y, 14, '#ffe9a8', 'center');
+    drawControls(c); // 疊在最上面，調整時直接看得到大小
+  }
   else if (G.screen === 'map') drawMap(c);
   else if (G.screen === 'over') overlay(c, G.overWhy, [`抵達深度 ${cur().row + 1} / ${G.run.depth}`, '', 'A：回到標題']);
   else if (G.screen === 'win') overlay(c, '棺中的聖人復活了', [`深度 ${G.run.depth} 淨空`, '', 'A：回到標題'], '#ffe9a8');
@@ -238,25 +250,26 @@ function drawControls(c: Ctx) {
   const L = layout();
   const sd = input.dir >= 0 ? input.dir : stickState();
   disc(c, L.pad.x, L.pad.y, L.pad.r, 'rgba(255,255,255,0.08)');
+  const sc = settings.btn;
   for (let i = 0; i < 8; i++) {
     const on = i === sd;
-    const r = L.pad.r - 9;
-    rect(c, L.pad.x + DX[i] * r - 3, L.pad.y + DY[i] * r - 3, 6, 6, on ? '#fff' : 'rgba(255,255,255,0.25)');
+    const r = L.pad.r - 9 * sc, t = Math.round(6 * sc);
+    rect(c, L.pad.x + DX[i] * r - t / 2, L.pad.y + DY[i] * r - t / 2, t, t, on ? '#fff' : 'rgba(255,255,255,0.25)');
   }
-  disc(c, L.pad.x + (sd >= 0 ? DX[sd] * 12 : 0), L.pad.y + (sd >= 0 ? DY[sd] * 12 : 0), 13, 'rgba(255,255,255,0.22)');
+  disc(c, L.pad.x + (sd >= 0 ? DX[sd] * 12 * sc : 0), L.pad.y + (sd >= 0 ? DY[sd] * 12 * sc : 0), 13 * sc, 'rgba(255,255,255,0.22)');
 
   const prep = G.screen === 'play' && G.phase === 'prep';
   disc(c, L.A.x, L.A.y, L.A.r, input.a ? 'rgba(255,120,120,0.6)' : 'rgba(229,72,77,0.32)');
-  text(c, 'A', L.A.x, L.A.y, 13, '#fff', 'center');
+  text(c, 'A', L.A.x, L.A.y - 3, Math.round(12 * sc), '#fff', 'center');
+  text(c, prep ? '互動' : '攻擊', L.A.x, L.A.y + L.A.r * 0.5, 7, 'rgba(255,255,255,0.7)', 'center');
   disc(c, L.B.x, L.B.y, L.B.r, input.b ? 'rgba(140,200,255,0.6)' : 'rgba(74,143,224,0.32)');
-  text(c, 'B', L.B.x, L.B.y, 13, '#fff', 'center');
-  text(c, prep ? '互動' : '攻擊', L.A.x, L.A.y + L.A.r + 6, 7, 'rgba(255,255,255,0.6)', 'center');
-  text(c, '衝刺', L.B.x, L.B.y + L.B.r + 6, 7, 'rgba(255,255,255,0.6)', 'center');
+  text(c, 'B', L.B.x, L.B.y - 3, Math.round(12 * sc), '#fff', 'center');
+  text(c, '衝刺', L.B.x, L.B.y + L.B.r * 0.5, 7, 'rgba(255,255,255,0.7)', 'center');
 
   // 神蹟充能
   if (G.run && G.screen !== 'title') {
     const full = G.run.charge >= MIRACLE_NEED;
-    const mx = (L.A.x + L.B.x) / 2 - 12, my = L.B.y - L.B.r - 22;
+    const mx = L.B.x, my = L.A.y - L.A.r - 4;
     for (let i = 0; i < MIRACLE_NEED; i++)
       rect(c, mx + i * 8 - (MIRACLE_NEED * 8) / 2, my, 6, 6, i < G.run.charge ? '#ffe9a8' : 'rgba(255,255,255,0.18)');
     if (full && Math.floor(performance.now() / 300) % 2 === 0)
@@ -306,12 +319,13 @@ function drawMap(c: Ctx) {
   const ch = Math.min(22, Math.floor((H * 0.62 - top) / run.depth) + 0), cw = 30;
   const gh = Math.max(8, ch);
   const x0 = Math.round(W / 2 - (run.breadth * cw) / 2);
-  const cell = (r: { row: number; col: number }) => ({ x: x0 + r.col * cw + cw / 2, y: top + r.row * gh + gh / 2 });
+  // 越深的房間畫在越上面，和遊戲裡「往上走是深入」一致
+  const cell = (r: { row: number; col: number }) => ({ x: x0 + r.col * cw + cw / 2, y: top + (run.depth - 1 - r.row) * gh + gh / 2 });
   const bw = cw - 10, bh = gh - 6;
 
   // 已知的門：兩端至少有一邊開啟過才畫
   for (const r of run.rooms) {
-    for (const d of ['e', 's'] as Dir4[]) {
+    for (const d of ['e', 'n'] as Dir4[]) {
       const id = r.doors[d];
       if (id === undefined) continue;
       const t = run.rooms[id];

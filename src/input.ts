@@ -1,5 +1,6 @@
 import { view } from './view';
 import { unlockAudio } from './audio';
+import { settings } from './settings';
 
 /** aP/bP/aR… 是「這一格剛發生」的邊緣訊號，每格結束由 endFrame 清掉 */
 export const input = {
@@ -7,18 +8,23 @@ export const input = {
   a: false, b: false,
   aP: false, bP: false, aR: false,
   startP: false, selectP: false, tapP: false,
+  downP: false, downX: 0, downY: 0, // 任何一次觸碰的位置（選單用）
+  leftP: false, rightP: false, // 鍵盤左右（選單用）
   aAt: 0, bAt: 0, // 按下的時間（秒），用來判斷 A+B 同按
 };
 
 export function layout() {
   const { W, H, safeB } = view;
   const by = H - safeB;
+  const sc = settings.btn;
+  const pr = 38 * sc, br = 19 * sc;
+  const ax = W - 8 - br, ay = by - 32 - br * 2.6;
   return {
-    pad: { x: 50, y: by - 84, r: 38 },
-    A: { x: W - 32, y: by - 98, r: 19 },
-    B: { x: W - 76, y: by - 66, r: 19 },
-    sel: { x: W / 2 - 20, y: by - 22, w: 30, h: 10 },
-    sta: { x: W / 2 + 20, y: by - 22, w: 30, h: 10 },
+    pad: { x: 10 + pr, y: by - 34 - pr, r: pr },
+    A: { x: ax, y: ay, r: br },
+    B: { x: ax - br * 1.7, y: ay + br * 1.6, r: br },
+    sel: { x: W / 2 - 22, y: by - 16, w: 34, h: 12 },
+    sta: { x: W / 2 + 22, y: by - 16, w: 34, h: 12 },
   };
 }
 
@@ -26,7 +32,7 @@ const DEAD = 7;
 const HYST = 0.14; // 弧度；超過交界這麼多才換方向，避免抖動
 
 function stickDir(dx: number, dy: number, cur: number): number {
-  if (Math.hypot(dx, dy) < DEAD) return -1;
+  if (Math.hypot(dx, dy) < DEAD * settings.btn) return -1;
   const ang = Math.atan2(dy, dx);
   const idx = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
   if (cur >= 0 && idx !== cur) {
@@ -72,7 +78,7 @@ function recompute() {
       const dA = Math.hypot(p.x - L.A.x, p.y - L.A.y);
       const dB = Math.hypot(p.x - L.B.x, p.y - L.B.y);
       // 拇指壓在兩顆中間 → 同按（給 A+B 神蹟用）
-      if (Math.abs(dA - dB) < 9) { a = true; b = true; } else if (dA < dB) a = true; else b = true;
+      if (Math.abs(dA - dB) < 9 * settings.btn) { a = true; b = true; } else if (dA < dB) a = true; else b = true;
     }
   }
   touchDir = sd;
@@ -93,6 +99,7 @@ export function initInput(el: HTMLElement) {
     const { x, y } = pos(e);
     const L = layout();
     let role: Role = 'none';
+    input.downP = true; input.downX = x; input.downY = y;
     if (inRect(x, y, L.sel)) input.selectP = true;
     else if (inRect(x, y, L.sta)) input.startP = true;
     else if (y > view.H * 0.5) role = x < view.W * 0.5 ? 'stick' : 'btn';
@@ -120,6 +127,8 @@ export function initInput(el: HTMLElement) {
     unlockAudio();
     keys.add(e.code);
     if (e.code === 'Enter') input.startP = true;
+    if (e.code === 'ArrowLeft') input.leftP = true;
+    if (e.code === 'ArrowRight') input.rightP = true;
     if (e.code === 'Tab' || e.code === 'KeyM') { input.selectP = true; e.preventDefault(); }
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     recompute();
@@ -130,6 +139,7 @@ export function initInput(el: HTMLElement) {
 
 export function endFrame() {
   input.aP = input.bP = input.aR = input.startP = input.selectP = input.tapP = false;
+  input.downP = input.leftP = input.rightP = false;
 }
 
 /** 目前搖桿被壓的方向（畫按鍵用） */
