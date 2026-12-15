@@ -15,7 +15,7 @@ import type { Room, Dir4 } from './map';
 
 export const T_FLOOR = '.', T_WALL = '#', T_BREAK = 'x', T_PIT = 'o';
 
-const TEMPLATES: Record<SizeK, string[][]> = {
+export const TEMPLATES: Record<SizeK, string[][]> = {
   S: [
     [
       '........',
@@ -303,29 +303,47 @@ export const solid = (ch: string, fly: boolean) => ch === T_WALL || ch === T_BRE
 /** 這個格子擋不擋子彈（坑不擋） */
 export const blocksShot = (ch: string) => ch === T_WALL || ch === T_BREAK;
 
-/** 半徑 r 的物體放在 (x, y) 會不會卡到東西 */
+/** 半徑 r 的圓形物體放在 (x, y) 會不會卡到東西 */
 export function blocked(room: Room, x: number, y: number, r: number, fly = false): boolean {
-  const x0 = Math.floor((x - r) / TILE), x1 = Math.floor((x + r - 0.01) / TILE);
-  const y0 = Math.floor((y - r) / TILE), y1 = Math.floor((y + r - 0.01) / TILE);
-  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (solid(tileAt(room, tx, ty), fly)) return true;
+  const x0 = Math.floor((x - r) / TILE), x1 = Math.floor((x + r) / TILE);
+  const y0 = Math.floor((y - r) / TILE), y1 = Math.floor((y + r) / TILE);
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    if (!solid(tileAt(room, tx, ty), fly)) continue;
+    const lx = tx * TILE, ly = ty * TILE;
+    const nx = Math.min(lx + TILE, Math.max(lx, x)), ny = Math.min(ly + TILE, Math.max(ly, y));
+    if (Math.hypot(x - nx, y - ny) < r) return true;
+  }
   return false;
 }
 
-/** 把物體推出它卡到的格子：每個格子沿著陷入比較淺的那個軸推出去 */
+/**
+ * 把物體推出它卡到的格子。物體當成圓形：找格子上離圓心最近的點，沿著那個方向推出去。
+ * 用圓形的好處是轉角會自然滑過去，身體和通道一樣寬時也擠得進去
+ * （用方形的話，位置只要偏一個像素就會被牆角頂住、永遠進不去）。
+ */
 export function pushOutTiles(room: Room, o: { x: number; y: number }, r: number, fly = false) {
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
     const x0 = Math.floor((o.x - r) / TILE), x1 = Math.floor((o.x + r) / TILE);
     const y0 = Math.floor((o.y - r) / TILE), y1 = Math.floor((o.y + r) / TILE);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
       if (!solid(tileAt(room, tx, ty), fly)) continue;
-      const cx = tx * TILE + TILE / 2, cy = ty * TILE + TILE / 2;
-      const px = TILE / 2 + r - Math.abs(o.x - cx), py = TILE / 2 + r - Math.abs(o.y - cy);
-      if (px <= 0 || py <= 0) continue;
-      // 優先往「旁邊是空的」那個方向推，避免被推進隔壁的牆
-      const sx = o.x >= cx ? 1 : -1, sy = o.y >= cy ? 1 : -1;
-      const freeX = !solid(tileAt(room, tx + sx, ty), fly), freeY = !solid(tileAt(room, tx, ty + sy), fly);
-      if ((px < py && freeX) || !freeY) o.x += sx * px; else o.y += sy * py;
+      const lx = tx * TILE, ly = ty * TILE;
+      const nx = Math.min(lx + TILE, Math.max(lx, o.x)), ny = Math.min(ly + TILE, Math.max(ly, o.y));
+      const dx = o.x - nx, dy = o.y - ny, d = Math.hypot(dx, dy);
+      if (d >= r) continue;
+      if (d > 0.001) { o.x += dx / d * (r - d); o.y += dy / d * (r - d); }
+      else {
+        // 圓心在格子裡面：往最近、而且旁邊是空的那一邊推出去
+        const cx = lx + TILE / 2, cy = ly + TILE / 2;
+        const sx = o.x >= cx ? 1 : -1, sy = o.y >= cy ? 1 : -1;
+        const px = TILE / 2 - Math.abs(o.x - cx) + r, py = TILE / 2 - Math.abs(o.y - cy) + r;
+        const freeX = !solid(tileAt(room, tx + sx, ty), fly), freeY = !solid(tileAt(room, tx, ty + sy), fly);
+        if ((px < py && freeX) || !freeY) o.x += sx * px; else o.y += sy * py;
+      }
+      moved = true;
     }
+    if (!moved) break;
   }
 }
 
@@ -398,17 +416,26 @@ export function nextStep(room: Room, x: number, y: number, gx: number, gy: numbe
   const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
   const dist = field(room, Math.floor(gx / TILE), Math.floor(gy / TILE), fly);
   const here = dist[tx + ty * w];
-  if (here <= 0) return { x: gx, y: gy };
-  let best = here, bx = tx, by = ty;
+  if (here === 0) return { x: gx, y: gy };
   const pass = (ax: number, ay: number) => dist[ax + ay * w] >= 0;
+  // 還沒完全走進這一格（身體偏在格子邊上）就先對準這一格的中心，免得斜著切過牆角
+  const cx = tx * TILE + TILE / 2, cy = ty * TILE + TILE / 2;
+  let best = here < 0 ? 1e9 : here, bx = -1, by = -1, bd = 1e9;
   for (const [dx, dy] of N8) {
     const nx = tx + dx, ny = ty + dy, d = dist[nx + ny * w];
-    if (d < 0 || d >= best) continue;
+    if (d < 0 || d > best) continue;
     if (dx && dy && (!pass(tx + dx, ty) || !pass(tx, ty + dy))) continue;
-    best = d; bx = nx; by = ny;
+    // 步數一樣的鄰格有好幾個時，挑直線距離離目標最近的，路線才自然
+    const e = Math.hypot(nx * TILE + TILE / 2 - gx, ny * TILE + TILE / 2 - gy);
+    if (d < best || e < bd) { if (d === here) continue; best = d; bx = nx; by = ny; bd = e; }
   }
-  if (best === here) return { x: gx, y: gy };
+  if (bx < 0) return here < 0 ? { x: cx, y: cy } : { x: gx, y: gy };
   if (best === 0) return { x: gx, y: gy };
+  // 要斜走時，先確定自己離這一格中心夠近，不然身體會卡到牆角
+  if (bx !== tx && by !== ty && (Math.abs(x - cx) > 3 || Math.abs(y - cy) > 3)) {
+    const sideBlocked = !pass(tx + (bx - tx), ty + 0) || !pass(tx, ty + (by - ty));
+    if (sideBlocked) return { x: cx, y: cy };
+  }
   return { x: bx * TILE + TILE / 2, y: by * TILE + TILE / 2 };
 }
 

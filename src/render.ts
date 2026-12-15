@@ -321,7 +321,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   // 整備階段：標出可以互動的地方
   if (G.phase === 'prep') {
     const bob = Math.round(Math.sin(performance.now() / 200) * 1.5);
-    for (const it of interactables()) rect(c, it.x - 1, it.y - 14 + bob, 3, 3, '#ffe9a8');
+    for (const it of interactables()) rect(c, it.x - 1, it.y - (it.kind === 'coffin' ? 20 : 14) + bob, 3, 3, '#ffe9a8');
   }
   void COFFIN_R;
 }
@@ -440,7 +440,7 @@ function drawMap(c: Ctx) {
   const { W, H, safeT } = view;
   rect(c, 0, 0, W, H, 'rgba(0,0,0,0.88)');
   const pick = G.mapPick;
-  text(c, pick ? '要前往這個房間嗎？' : '地圖', W / 2, safeT + 14, 13, '#ffe9a8', 'center');
+  text(c, pick ? (G.mapChoose ? '要把聖棺抬去哪裡？' : '要前往這個房間嗎？') : '地圖', W / 2, safeT + 14, 13, '#ffe9a8', 'center');
   text(c, `褻瀆 ${desecration(run).toFixed(1)}　蠟燭 ${run.candles}`, W / 2, safeT + 30, 9, '#cfc9ba', 'center');
 
   const top = safeT + 44;
@@ -480,6 +480,11 @@ function drawMap(c: Ctx) {
       c.strokeStyle = '#fff'; c.lineWidth = 1;
       c.strokeRect(Math.round(p.x - bw / 2) - 1.5, Math.round(p.y - bh / 2) - 1.5, bw + 3, bh + 3);
     }
+    // 從聖棺選去向時，其他可以去的房間用暗金框標出來
+    if (pick && G.mapChoose && r.id !== pick.to && Object.values(run.rooms[run.cur].doors).includes(r.id)) {
+      c.strokeStyle = '#8a7434'; c.lineWidth = 1;
+      c.strokeRect(Math.round(p.x - bw / 2) - 1.5, Math.round(p.y - bh / 2) - 1.5, bw + 3, bh + 3);
+    }
     if (pick && r.id === pick.to && Math.floor(performance.now() / 250) % 2 === 0) {
       // 即將進入的房間：閃爍的金框
       c.strokeStyle = '#ffcf5a'; c.lineWidth = 2;
@@ -495,7 +500,7 @@ function drawMap(c: Ctx) {
     const to = run.rooms[pick.to];
     const state = to.opened ? (to.lit ? '已點亮' : '打過、未點亮') : '還沒去過';
     text(c, `金框＝要去的房間：深度 ${to.row + 1}・${state}`, W / 2, ly + 26, 9, '#ffe9a8', 'center');
-    text(c, 'A：確認出發　　B：取消', W / 2, ly + 42, 11, '#fff', 'center');
+    text(c, G.mapChoose ? '推方向改選　A：出發　B：取消' : 'A：確認出發　　B：取消', W / 2, ly + 42, 11, '#fff', 'center');
   } else {
     text(c, '未點亮的房間會在每場戰鬥派出援軍', W / 2, ly + 26, 8, '#8f897a', 'center');
     text(c, '按任一鍵關閉', W / 2, ly + 40, 8, '#8f897a', 'center');

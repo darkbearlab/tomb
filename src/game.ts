@@ -31,7 +31,7 @@ export interface Enemy {
 export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; life: number }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
 export interface Wave { dist: number; groups: { door: Dir4 | null; types: EType[] }[] }
-export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic'; x: number; y: number; dir?: Dir4; item?: Item }
+export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic' | 'coffin'; x: number; y: number; dir?: Dir4; item?: Item }
 
 export const COFFIN_R = 11;
 
@@ -66,6 +66,7 @@ export const G = {
   overWhy: '', endT: 0,
   prepAt: -9, // 進入整備階段的時間；剛打完的瞬間不接受互動，避免連打 A 誤觸
   mapPick: null as null | { to: number; via: Dir4 }, // 出門確認：地圖上標出要去的房間
+  mapChoose: false,         // 從聖棺開的地圖：可以用方向改選要去哪一間
   mapT: 0,
   hasSave: loadRun() !== null,
   mods: baseMods() as Mods, // 身上聖物合起來的數值修正
@@ -155,6 +156,8 @@ export function interactables(): Interactable[] {
     const p = doorPos(d, rw, rh);
     out.push({ kind: 'door', x: p.x + INWARD[d][0] * 10, y: p.y + INWARD[d][1] * 10, dir: d });
   }
+  // 聖棺：抬棺選去向。排在最後，旁邊有別的東西（聖物、聖泉）時那些優先
+  if (G.phase === 'prep') { const c = cpos(); out.push({ kind: 'coffin', x: c.x, y: c.y }); }
   return out;
 }
 
@@ -746,40 +749,46 @@ function strike(e: Enemy) {
  * 敵人只能朝八方向移動。朝 (dx, dy) 的方向走一步；換方向有遲滯，
  * 避免在兩個方向的交界來回抖動。
  */
-function step8(e: Enemy, dx: number, dy: number, spd: number, dt: number) {
+function step8(e: Enemy, dx: number, dy: number, spd: number, dt: number, sticky = true) {
   const m = Math.hypot(dx, dy);
   if (m < 0.5) return;
   const ang = Math.atan2(dy, dx);
   let d = snap8(dx, dy);
-  if (e.md >= 0 && d !== e.md) {
+  // sticky：換方向有遲滯。跟著流場走的時候關掉，路徑點一換就要馬上轉
+  if (sticky && e.md >= 0 && d !== e.md) {
     const c = e.md * Math.PI / 4;
     const diff = Math.atan2(Math.sin(ang - c), Math.cos(ang - c));
     if (Math.abs(diff) < Math.PI / 8 + 0.2) d = e.md;
   }
-  e.md = d;
   const step = Math.min(spd * dt, m);
-  // 前面被聖棺擋住就改走相鄰的方向繞過去（先試偏向目標的那一側），仍然只走八方向
-  const c = cpos();
-  const r = EDEF[e.t].r;
+  // 前面被聖棺或障礙物擋住，就改走相鄰的方向繞過去（先試偏向目標的那一側），仍然只走八方向。
+  // 往前多看幾個像素，還沒撞上就先轉，才不會頂著牆不動
+  const c = cpos(), room = cur();
+  const def = EDEF[e.t], r = def.r;
+  const look = Math.max(step, 3);
   const side = Math.atan2(Math.sin(ang - d * Math.PI / 4), Math.cos(ang - d * Math.PI / 4)) >= 0 ? 1 : -1;
   for (const o of [0, side, -side, 2 * side, -2 * side]) {
     const dd = (d + o + 8) % 8;
-    const nx = e.x + DX[dd] * step, ny = e.y + DY[dd] * step;
-    if (inCoffin(nx, ny, r, c.x, c.y)) continue;
-    e.x = nx; e.y = ny;
+    const lx = e.x + DX[dd] * look, ly = e.y + DY[dd] * look;
+    if (inCoffin(lx, ly, r, c.x, c.y) || blocked(room, lx, ly, r - 1.5, def.fly)) continue;
+    e.md = dd;
+    e.x += DX[dd] * step; e.y += DY[dd] * step;
     return;
   }
+  e.md = -1;
 }
 
 /**
- * 朝目標前進。中間沒有障礙就直接走；被擋住就照尋路的結果，先走到下一格。
+ * 朝目標前進，用流場：從目標往外算出每一格離目標幾步，敵人永遠往步數比較小的鄰格走，
+ * 所以會自己繞過障礙物，不會直直撞上去。只有已經貼近目標（中間確定沒東西）才直接走過去。
  * 兩種情況都只走八方向。
  */
 function moveToward(e: Enemy, tx: number, ty: number, spd: number, dt: number) {
   const d = EDEF[e.t], room = cur();
-  if (clearLine(room, e.x, e.y, tx, ty, d.r - 1, d.fly)) { step8(e, tx - e.x, ty - e.y, spd, dt); return; }
+  const dist = Math.hypot(tx - e.x, ty - e.y);
+  if (dist < TILE * 1.6 && clearLine(room, e.x, e.y, tx, ty, d.r, d.fly)) { step8(e, tx - e.x, ty - e.y, spd, dt); return; }
   const n = nextStep(room, e.x, e.y, tx, ty, d.fly);
-  step8(e, n.x - e.x, n.y - e.y, spd, dt);
+  step8(e, n.x - e.x, n.y - e.y, spd, dt, false);
 }
 
 function updateEnemies(dt: number) {
@@ -924,8 +933,9 @@ function prepTick() {
 
   let best: Interactable | null = null, bd = 22;
   for (const it of interactables()) {
-    const d = Math.hypot(it.x - p.x, it.y - p.y);
-    if (d < bd) { bd = d; best = it; }
+    // 聖棺比較大，從邊緣算距離；而且只在附近沒有別的東西可互動時才輪到它
+    const d = Math.hypot(it.x - p.x, it.y - p.y) - (it.kind === 'coffin' ? COFFIN_R : 0);
+    if (it.kind === 'coffin' ? !best && d < 14 : d < bd) { bd = d; best = it; }
   }
   G.prompt = '';
   // 剛打完的瞬間、或 A 還在連打中，都不算互動，避免最後一擊順手按出門
@@ -951,11 +961,21 @@ function prepTick() {
       const d = relicDef(best.item!.id!);
       G.prompt = best.item!.washed ? `A：撿起 ${d.name}` : `A：查看聖物「${d.verse}」`;
       if (input.aP && ready) openRelics('pick', best.item!);
+    } else if (best.kind === 'coffin') {
+      // 和聖棺互動：開地圖選下一個目的地，預設選最深的那個方向
+      const dirs = (['n', 'e', 'w', 's'] as Dir4[]).filter(d => room.doors[d] !== undefined);
+      if (dirs.length) {
+        G.prompt = 'A：抬棺，選擇去向';
+        if (input.aP && ready) {
+          G.mapPick = { to: room.doors[dirs[0]]!, via: dirs[0] }; G.mapChoose = true;
+          G.mapT = 0; G.screen = 'map'; sfx.cue();
+        }
+      }
     } else {
       const to = run.rooms[room.doors[best.dir!]!];
       G.prompt = `A：抬棺前往 深度 ${to.row + 1}${to.opened ? (to.lit ? '（已點亮）' : '（未點亮）') : '（未開啟）'}`;
       // 出門要確認：先開地圖標出目的地，再按一次 A 才走
-      if (input.aP && ready) { G.mapPick = { to: to.id, via: best.dir! }; G.mapT = 0; G.screen = 'map'; sfx.cue(); }
+      if (input.aP && ready) { G.mapPick = { to: to.id, via: best.dir! }; G.mapChoose = false; G.mapT = 0; G.screen = 'map'; sfx.cue(); }
     }
   }
   if (changed) saveRun(run);
@@ -1179,6 +1199,12 @@ export function update(dt: number) {
   if (g.screen === 'layout') { layoutTick(); return; }
   if (g.screen === 'map') {
     g.mapT += dt;
+    if (g.mapPick && g.mapChoose && g.nav >= 0 && g.nav % 2 === 0) {
+      // 從聖棺開的：推方向改選。地圖上方是深處，所以上＝北
+      const via = (['e', 's', 'w', 'n'] as Dir4[])[g.nav / 2];
+      const to = cur().doors[via];
+      if (to !== undefined) { g.mapPick = { to, via }; sfx.cue(); } else sfx.deny();
+    }
     if (g.mapPick) {
       // 出門確認：A 確認、B 或選單鍵取消。剛開啟的一瞬間不收 A，避免連按直接確認
       if (input.aP && g.mapT > 0.35 && input.aGap > 0.4) {

@@ -1,3 +1,4 @@
+import { bumpLayout } from './layout';
 import { view } from './view';
 import { VIEW_W } from './config';
 import { initInput, endFrame } from './input';
@@ -46,3 +47,4 @@ document.addEventListener('visibilitychange', () => {
 });
 
 (window as any).__G = G; // 除錯用
+(window as unknown as { __bump: () => void }).__bump = bumpLayout; // 測試用：手動改了格局之後讓尋路快取失效
