@@ -132,15 +132,15 @@ export interface CoffinDef {
 export const COFFINS: CoffinDef[] = [
   {
     id: 'slow', name: '靜默聖棺', saint: '靜默的聖徒', hp: 12, aura: 'slow', col: '#ffdc8c',
-    lines: ['光環：範圍內的敵人變慢', '燭火 6 盞（耐久高）', '控場，好守'],
+    lines: ['光環：範圍內的敵人變慢', '燭火 12 盞（耐久高）', '控場，好守'],
   },
   {
     id: 'burn', name: '焚香聖棺', saint: '焚香的聖徒', hp: 8, aura: 'burn', col: '#ff8a5a',
-    lines: ['光環：範圍內的敵人持續受傷', '燭火 4 盞（耐久低）', '把敵人引到棺邊打'],
+    lines: ['光環：範圍內的敵人持續受傷', '燭火 8 盞（耐久低）', '把敵人引到棺邊打'],
   },
   {
     id: 'mend', name: '慈愛聖棺', saint: '慈愛的聖徒', hp: 10, aura: 'mend', col: '#8ae0a0',
-    lines: ['光環：戰鬥中站在裡面緩慢回復愛心', '燭火 5 盞', '用血換時機'],
+    lines: ['光環：戰鬥中站在裡面緩慢回復愛心', '燭火 10 盞', '用血換時機'],
   },
 ];
 export const coffinDef = (id: string) => COFFINS.find(x => x.id === id) ?? COFFINS[0];

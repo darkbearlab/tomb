@@ -106,6 +106,8 @@ export type ETag = 'melee' | 'ranged' | 'heavy' | 'light' | 'flyer' | 'aoe' | 'c
 export type RTag = 'tight' | 'vast' | 'open' | 'walled' | 'cover' | 'pits' | 'lava';
 export const EDEF: Record<EType, {
   hp: number; spd: number; r: number; wind: number; rec: number; reach: number; wid: number;
+  /** 瞄準聖棺時扣幾盞燭火。沒寫就用 COFFIN_DMG.aimed */
+  cdmg?: number;
   dmg: number; thP: number; thC: number; col: string; minDepth: number; weight: number; armor: boolean;
   fly: boolean;  // 會飛：坑擋不住
   near: number;  // 遠程：目標比這個近就後退（0 = 不後退）
@@ -130,7 +132,8 @@ export const EDEF: Record<EType, {
   // 偏好玩家的近戰
   grunt: { hp: 5, spd: 24, r: 6, wind: 0.95, rec: 1.0, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false, fly: false, near: 0, far: 0, shot: 0, cost: 2, tags: ['melee', 'light'], needs: [], avoid: [], likes: { tight: 1.5 } },
   // 偏好聖棺的重型
-  defiler: { hp: 8, spd: 15, r: 8, wind: 1.4, rec: 1.45, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true, fly: false, near: 0, far: 0, shot: 0, cost: 4, tags: ['melee', 'heavy'], needs: [], avoid: ['tight'], likes: { open: 1.5 } },
+  // 褻瀆者：專打聖棺。對聖棺的仇恨很高（30），要打掉牠大半條命才會轉頭，所以一出現就得優先處理
+  defiler: { hp: 8, spd: 15, r: 8, wind: 1.4, rec: 1.45, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 30, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true, fly: false, near: 0, far: 0, shot: 0, cost: 4, tags: ['melee', 'heavy'], needs: [], avoid: ['tight'], likes: { open: 1.5 } , cdmg: 2 },
   // 遠程，偏好玩家
   spitter: { hp: 4, spd: 19, r: 5, wind: 1.15, rec: 1.8, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false, fly: false, near: 36, far: 100, shot: 9, cost: 3, tags: ['ranged', 'light'], needs: [], avoid: [], likes: { vast: 1.5, pits: 1.5 } },
   // 蝙蝠：會飛越坑，射程短，要貼近才出手；血少
@@ -182,6 +185,20 @@ export const ONLY: EType[] | null = (() => {
 export const PROJ_SPEED = 55;
 
 export const THREAT = { perDmg: 5, decay: 1.5 };
+
+/**
+ * 對聖棺的傷害（單位：燭火一盞）。和對玩家的傷害分開算，而且不吃深度加成。
+ * 每次攻擊在敵人出手前就決定了目標；目標是聖棺的算「瞄準」，目標是玩家卻碰到聖棺的算「波及」。
+ *   aimed：瞄準聖棺時的預設傷害（個別敵人用 EDEF 的 cdmg 蓋掉，例如褻瀆者）
+ *   splash：波及時，近戰、爆炸、衝撞打幾成（至少 min）
+ *   splashShot：波及的子彈打多少。0 = 子彈被聖棺擋下來、不扣耐久，聖棺可以當掩體
+ */
+export const COFFIN_DMG = { aimed: 1, splash: 0.5, min: 1, splashShot: 0 };
+/** 這種敵人打聖棺扣幾盞。aimed = 這一下是不是衝著聖棺來的 */
+export const coffinDmg = (t: EType, aimed: boolean) => {
+  const base = EDEF[t].cdmg ?? COFFIN_DMG.aimed;
+  return aimed ? base : Math.max(COFFIN_DMG.min, Math.ceil(base * COFFIN_DMG.splash));
+};
 
 export const WAVE = {
   gap: 1.8, // 前一波清完到下一波的間隔

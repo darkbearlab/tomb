@@ -535,7 +535,7 @@ const statLines = (st: { time: number; dmg: number; precise: number; kills: numb
   `擊倒敵人　${st.kills}`,
   `完美時機　${st.precise} 次`,
   `受到傷害　${st.hurt / 2} 顆心`,
-  `聖棺受損　${st.coffinHurt / 2} 盞`,
+  `聖棺受損　${st.coffinHurt} 盞`,
 ];
 
 /** 敗北演出：畫面定住，兩個大字浮現，接著整個轉黑 */
@@ -820,7 +820,7 @@ function drawMenu(c: Ctx) {
     const line = (k: string, v: string, col = '#fff') => { text(c, k, 12, y, 9, '#a09a8a'); text(c, v, 58, y, 9, col); y += 12; };
     line('聖人', `${sd.name}（${sd.type}）`);
     line('聖棺', `${cd.name}・棺中：${cd.saint}`);
-    line('生命', `愛心 ${run.hp / 2} / ${PLAYER_HP / 2}　燭火 ${run.coffin / 2} / ${coffinMax() / 2}`);
+    line('生命', `愛心 ${run.hp / 2} / ${PLAYER_HP / 2}　燭火 ${run.coffin} / ${coffinMax()}`);
     line('進度', `深度 ${room.row + 1} / ${run.depth}　蠟燭 ${run.candles}`);
     const opened = run.rooms.filter(r => r.opened).length, lit = run.rooms.filter(r => r.lit).length;
     line('聖墓', `已開啟 ${opened} 間　點亮 ${lit} 間　褻瀆 ${desecration(run).toFixed(1)}`);

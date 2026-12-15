@@ -1,7 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, LAVA, TEST, TESTROOM_KEY, type SizeK, type RTag,
-} from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, LAVA, TEST, TESTROOM_KEY, type SizeK, type RTag, COFFIN_DMG, coffinDmg } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
@@ -26,12 +25,14 @@ export interface Enemy {
   thP: number; thC: number; tx: number; ty: number; kx: number; ky: number; flash: number; cd: number;
   md: number; // 目前的移動方向（八方向），-1 = 還沒決定
   bt: number; // 在焚香光環裡累積的時間
+  aim?: 'p' | 'c'; // 這一次出手的目標：玩家還是聖棺（決定打到聖棺算瞄準還是波及）
   id?: number;  // 流水號（召喚者用來數自己生了幾隻）
   own?: number; // 是誰召喚出來的（召喚者的 id）
   hit?: boolean; // 衝撞中：這一趟已經撞過玩家了
 }
 /** push：打中時推開（負數拉近）；turn：每秒轉幾弧度（彎曲的子彈） */
-export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; life: number; push?: number; turn?: number }
+/** cd：打到聖棺扣幾盞（0 = 被聖棺擋下，不扣） */
+export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; cd: number; life: number; push?: number; turn?: number }
 /** 留在地上的持續傷害區 */
 export interface Pool { x: number; y: number; r: number; life: number; tick: number; tt: number; dmg: number; col: string }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
@@ -860,7 +861,8 @@ const PATTERNS: Record<PatternId, (e: Enemy, ang: number, dmg: number, life: num
   curve2: (e, a, dmg, life, push) => [-1, 1].map(sg => ({ ...shot(e, a + sg * 0.6, dmg, life, push), turn: -sg * 0.9 })),
 };
 const shot = (e: Enemy, a: number, dmg: number, life: number, push: number): Proj =>
-  ({ x: e.x + Math.cos(a) * 6, y: e.y + Math.sin(a) * 6, vx: Math.cos(a) * PROJ_SPEED, vy: Math.sin(a) * PROJ_SPEED, dmg, life, push });
+  ({ x: e.x + Math.cos(a) * 6, y: e.y + Math.sin(a) * 6, vx: Math.cos(a) * PROJ_SPEED, vy: Math.sin(a) * PROJ_SPEED, dmg, life, push,
+    cd: e.aim === 'c' ? coffinDmg(e.t, true) : COFFIN_DMG.splashShot });
 
 /** 預告結束、出手。回傳 true 表示這一招自己接管了後續狀態（例如衝撞），不要進硬直 */
 function strike(e: Enemy): boolean {
@@ -869,6 +871,7 @@ function strike(e: Enemy): boolean {
   const ux = DX[e.dir], uy = DY[e.dir];
   const kind = atkKind(e.t), push = d.push ?? 0;
   const c = cpos();
+  const cd = coffinDmg(e.t, e.aim === 'c'); // 對聖棺另外算，不吃深度加成
   if (kind === 'shot') {
     G.projs.push(...PATTERNS[d.pattern ?? 'single'](e, e.dir * Math.PI / 4, dmg, d.shot, push));
     return false;
@@ -892,7 +895,7 @@ function strike(e: Enemy): boolean {
     // 從落點中心往外推；剛好站在正中央就往遠離投擲者的方向推
     const mid = Math.hypot(G.p.x - x, G.p.y - y) < 5;
     if (Math.hypot(G.p.x - x, G.p.y - y) <= L.radius + PLAYER.radius) hurtPlayer(dmg, mid ? e.x : x, mid ? e.y : y, push);
-    if (G.screen === 'play' && Math.hypot(c.x - x, c.y - y) <= L.radius + COFFIN_R) hurtCoffin(dmg);
+    if (G.screen === 'play' && Math.hypot(c.x - x, c.y - y) <= L.radius + COFFIN_R) hurtCoffin(cd);
     breakIn(x - L.radius, y - L.radius, x + L.radius, y + L.radius, (bx, by) => Math.hypot(bx - x, by - y) <= L.radius + 4);
     if (L.pool > 0) G.pools.push({ x, y, r: L.radius, life: L.pool, tick: L.tick, tt: L.tick, dmg, col: d.col });
     return false;
@@ -905,7 +908,7 @@ function strike(e: Enemy): boolean {
   const inBox = (tx: number, ty: number, tr: number) => strikeHits(e, tx, ty, tr);
   addFx('slash', e.x + ux * d.reach / 2, e.y + uy * d.reach / 2, 0.12, d.reach / 2, '#ffd0c0', e.dir);
   if (inBox(G.p.x, G.p.y, PLAYER.radius)) hurtPlayer(dmg, e.x, e.y, push);
-  if (G.screen === 'play' && inBox(c.x, c.y, COFFIN_R)) hurtCoffin(dmg);
+  if (G.screen === 'play' && inBox(c.x, c.y, COFFIN_R)) hurtCoffin(cd);
   // 敵人的攻擊也會打壞掩體
   breakIn(e.x - d.reach - 8, e.y - d.reach - 8, e.x + d.reach + 8, e.y + d.reach + 8, (x, y) => inBox(x, y, 6));
   return false;
@@ -1009,7 +1012,7 @@ function updateEnemies(dt: number) {
       const nx = e.x + ux * v, ny = e.y + uy * v;
       const dmg = d.dmg + Math.floor(room.row / 5);
       let stop = false;
-      if (inCoffin(nx, ny, d.r, cx, cy)) { hurtCoffin(dmg); stop = true; }
+      if (inCoffin(nx, ny, d.r, cx, cy)) { hurtCoffin(coffinDmg(e.t, e.aim === 'c')); stop = true; }
       else if (blocked(room, nx, ny, d.r - 1, d.fly)) { breakIn(nx - d.r - 2, ny - d.r - 2, nx + d.r + 2, ny + d.r + 2, () => true); stop = true; }
       else { e.x = nx; e.y = ny; }
       if (!e.hit && Math.hypot(p.x - e.x, p.y - e.y) < d.r + PLAYER.radius + 1) { e.hit = true; hurtPlayer(dmg, e.x - ux * 8, e.y - uy * 8, d.push ?? 0); }
@@ -1020,6 +1023,7 @@ function updateEnemies(dt: number) {
     } else {
       if (e.thP > d.thP) e.thP = Math.max(d.thP, e.thP - THREAT.decay * dt);
       const onPlayer = e.thP >= e.thC; // 仇恨高的那邊就是目標
+      e.aim = onPlayer ? 'p' : 'c';
       const tx = onPlayer ? p.x : cx, ty = onPlayer ? p.y : cy, tr = onPlayer ? PLAYER.radius : COFFIN_R;
       const dx = tx - e.x, dy = ty - e.y, dist = Math.hypot(dx, dy) || 1;
       const kind = atkKind(e.t);
@@ -1105,7 +1109,11 @@ function updateProjs(dt: number) {
     // 牆和可破壞物擋子彈（可破壞物會被打壞）；坑不擋
     const tx = Math.floor(b.x / TILE), ty = Math.floor(b.y / TILE);
     if (blocksShot(tileAt(room, tx, ty))) { breakTile(tx, ty); return false; }
-    if (Math.hypot(b.x - c.x, b.y - c.y) < COFFIN_R + 1) { hurtCoffin(b.dmg); return false; }
+    if (Math.hypot(b.x - c.x, b.y - c.y) < COFFIN_R + 1) {
+      // 衝著聖棺來的才扣燭火；打玩家的流彈被聖棺擋下
+      if (b.cd > 0) hurtCoffin(b.cd); else { addFx('spark', b.x, b.y, 0.15, 5, '#cfc9ba'); sfx.step(); }
+      return false;
+    }
     // 來源取子彈後方的一點，這樣推開是順著子彈飛的方向、拉近是往射手那邊
     if (Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) return !hurtPlayer(b.dmg, b.x - b.vx, b.y - b.vy, b.push ?? 0);
     return true;
