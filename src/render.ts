@@ -1,4 +1,4 @@
-import { CARRY, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind } from './config';
+import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -100,11 +100,20 @@ export function render(c: Ctx) {
   if (G.screen === 'pause') { drawMenu(c); drawControls(c); }
   else if (G.screen === 'layout') drawLayoutEdit(c);
   else if (G.screen === 'map') { drawMap(c); drawControls(c); } // 按鈕疊在上面，確認時看得到 A／B
-  else if (G.screen === 'over') overlay(c, G.overWhy, [`抵達深度 ${cur().row + 1} / ${G.run.depth}`, '', 'A：回到標題']);
+  else if (G.screen === 'clear') {
+    const st = G.stat;
+    overlay(c, '淨空', [...statLines(st), '', 'A：繼續'], '#ffe9a8');
+  } else if (G.screen === 'dying') drawDying(c);
+  else if (G.screen === 'over') {
+    // 全黑底的整局結算
+    rect(c, 0, 0, W, H, '#000');
+    overlay(c, G.overWhy, [`抵達深度 ${cur().row + 1} / ${G.run.depth}`, `點亮 ${G.run.rooms.filter(r => r.lit).length} 個房間`, '',
+      ...statLines(G.run.stats), '', 'A：回到標題'], '#c0504a');
+  }
   else if (G.screen === 'win') {
     const lit = G.run.rooms.filter(r => r.lit).length, opened = G.run.rooms.filter(r => r.opened).length;
     overlay(c, '抵達聖墓的最深處', [`深度 ${G.run.depth} 淨空`, `點亮 ${lit} / ${opened} 個房間`,
-      `帶著 ${G.run.relics.length} 件聖物`, '', 'A：開啟聖棺'], '#ffe9a8');
+      `帶著 ${G.run.relics.length} 件聖物`, '', ...statLines(G.run.stats), '', 'A：開啟聖棺'], '#ffe9a8');
   } else if (G.screen === 'relics') { drawRelics(c); drawControls(c); }
 }
 
@@ -470,6 +479,36 @@ function drawControls(c: Ctx) {
     text(c, label, b.x, b.y, 7, 'rgba(255,255,255,0.75)', 'center');
   }
   void PLAYER;
+}
+
+const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+/** 結算用的數據列（房間結算和整局結算共用） */
+const statLines = (st: { time: number; dmg: number; precise: number; kills: number; hurt: number; coffinHurt: number }) => [
+  `戰鬥時間　${mmss(st.time)}`,
+  `造成傷害　${st.dmg}`,
+  `擊倒敵人　${st.kills}`,
+  `完美時機　${st.precise} 次`,
+  `受到傷害　${st.hurt / 2} 顆心`,
+  `聖棺受損　${st.coffinHurt / 2} 盞`,
+];
+
+/** 敗北演出：畫面定住，兩個大字浮現，接著整個轉黑 */
+function drawDying(c: Ctx) {
+  const { W, H } = view;
+  const t = G.endT;
+  const dark = Math.min(1, Math.max(0, (t - DEATH.hold) / DEATH.fade));
+  rect(c, 0, 0, W, H, `rgba(0,0,0,${0.45 + 0.55 * dark})`);
+  const y = Math.round(H * 0.36);
+  const a = Math.min(1, t / 0.35);
+  // 一條橫過畫面的暗紅帶子，字壓在上面
+  c.globalAlpha = a * 0.85; rect(c, 0, y - 22, W, 44, '#3a0d10'); c.globalAlpha = a;
+  rect(c, 0, y - 23, W, 1, '#c0504a'); rect(c, 0, y + 22, W, 1, '#c0504a');
+  const sp = 10 + (1 - a) * 14; // 兩個字從兩邊靠攏
+  text(c, G.overWord[0] ?? '', W / 2 - sp - 6, y - 2, 26, '#f2d9c9', 'center');
+  text(c, G.overWord[1] ?? '', W / 2 + sp + 6, y - 2, 26, '#f2d9c9', 'center');
+  c.globalAlpha = Math.min(1, Math.max(0, (t - 0.5) / 0.4));
+  text(c, G.overWhy, W / 2, y + 36, 10, '#c9a09a', 'center');
+  c.globalAlpha = 1;
 }
 
 function overlay(c: Ctx, title: string, lines: string[], col = '#fff') {

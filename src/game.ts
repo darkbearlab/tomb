@@ -1,12 +1,12 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, type RTag,
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, type RTag,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
-import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
+import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat } from './map';
 import { saveRun, loadRun, clearRun } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
@@ -17,7 +17,7 @@ import {
   saintDef, coffinDef, BKind, BCFG, AURA,
 } from './relics';
 
-export type Screen = 'title' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'over' | 'win' | 'revive';
+export type Screen = 'title' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive';
 export type Phase = 'intro' | 'combat' | 'prep';
 type PState = 'idle' | 'swing' | 'dash' | 'charge' | 'guard' | 'ghost' | 'stagger';
 type EState = 'hold' | 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun' | 'charge';
@@ -71,7 +71,10 @@ export const G = {
   prompt: '',
   trans: null as null | { t: number; to: number; via: Dir4; done: boolean; bx: number; by: number },
   carry: null as null | { x: number; y: number; horiz: boolean }, // 抬棺動畫中聖棺的位置和擺向
-  overWhy: '', endT: 0,
+  overWhy: '', overWord: '', endT: 0,
+  stat: newStat(),   // 這間房這一場戰鬥的數據
+  clearT: 0,         // 打完後倒數幾秒跳出結算畫面
+  mode: 'normal',    // 遊戲模式：決定敗北、打完一間房時走哪一套流程（見 MODES）
   prepAt: -9, // 進入整備階段的時間；剛打完的瞬間不接受互動，避免連打 A 誤觸
   mapPick: null as null | { to: number; via: Dir4 }, // 出門確認：地圖上標出要去的房間
   mapChoose: false,         // 從聖棺開的地圖：可以用方向改選要去哪一間
@@ -210,10 +213,16 @@ function updateCam(dt: number, snap = false) {
 function placePlayer(via?: Dir4) {
   const { rw, rh } = dims();
   if (via) {
+    // 進房間：聖棺已經安放好了，聖人就站在它旁邊（抬棺時走在前面的那一側）。
+    // 那一側被牆或坑擋住的話，改站聖棺附近最近的空地
     const from = OPP[via];
-    const d = doorPos(from, rw, rh);
-    G.p.x = d.x + INWARD[from][0] * 22;
-    G.p.y = d.y + INWARD[from][1] * 22;
+    const c = coffinPx(cur());
+    const fx = c.x + INWARD[from][0] * 18, fy = c.y + INWARD[from][1] * 18;
+    if (!blocked(cur(), fx, fy, PLAYER.radius + 1)) { G.p.x = fx; G.p.y = fy; }
+    else {
+      const s = freeSpot(cur(), (x, y) => { const q = Math.hypot(x - c.x, y - c.y); return q < 44 && q > 18; }, 0);
+      G.p.x = s.x; G.p.y = s.y;
+    }
     G.p.dir = snap8(INWARD[from][0], INWARD[from][1]);
   } else {
     // 開局：站在聖棺附近的空地
@@ -291,6 +300,7 @@ export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
 }
 
 function startCombat() {
+  G.stat = newStat(); G.clearT = 0;
   const run = G.run!;
   const room = cur();
   const depth = room.row + 1;
@@ -402,14 +412,38 @@ function endCombat() {
     return;
   }
   saveRun(run); G.hasSave = true;
-  banner('淨空');
+  MODES[G.mode].roomClear();
 }
 
-function gameOver(why: string) {
-  clearRun(); G.hasSave = false;
-  G.overWhy = why; G.screen = 'over'; G.endT = 0;
-  sfx.over();
+/**
+ * 模式的鉤子：一局裡「打完一間房」和「敗北」要走什麼流程。
+ * 之後加別的模式（無盡、每日挑戰、教學……）就在 MODES 加一組，把 G.mode 指過去。
+ */
+export interface ModeHooks {
+  roomClear(): void;          // 打倒一間房最後一個敵人之後
+  defeat(why: string): void;  // 聖人倒下或聖棺被毀
 }
+const MODES: Record<string, ModeHooks> = {
+  normal: {
+    // 稍等一下再跳出這間房的結算，按下確認才回到整備
+    roomClear() { G.clearT = CLEAR_DELAY; banner('淨空'); },
+    // 死亡字樣 → 轉黑 → 整局結算
+    defeat(why) {
+      clearRun(); G.hasSave = false;
+      G.overWhy = why; G.overWord = why.includes('聖棺') ? '燭滅' : '殉道';
+      G.screen = 'dying'; G.endT = 0;
+      G.shake = 0; G.hitstop = 0; G.flash = 0; G.bullet = 0;
+      sfx.over();
+    },
+  },
+};
+
+function gameOver(why: string) {
+  if (G.screen === 'dying' || G.screen === 'over') return; // 已經在演了，不要重複觸發
+  MODES[G.mode].defeat(why);
+}
+
+const addStat = (k: keyof Stat, v: number) => { G.stat[k] += v; G.run!.stats[k] += v; };
 
 // ───────────── 傷害 ─────────────
 
@@ -572,7 +606,7 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number, push = 0): boolea
   const r = B_KITS[saint().b].onHit(dmg, fromX, fromY);
   if (r) return r === 'block';
   if (p.inv > 0) return false;
-  G.run!.hp -= dmg;
+  G.run!.hp -= dmg; addStat('hurt', dmg);
   p.inv = PLAYER.hurtInv * G.mods.inv;
   G.shake = 0.2; G.hitstop = 0.06;
   const kd = snap8(p.x - fromX, p.y - fromY);
@@ -588,7 +622,7 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number, push = 0): boolea
 }
 
 function hurtCoffin(dmg: number) {
-  G.run!.coffin -= dmg;
+  G.run!.coffin -= dmg; addStat('coffinHurt', dmg);
   G.coffinFlash = 0.25; G.shake = Math.max(G.shake, 0.12);
   sfx.coffin();
   if (G.run!.coffin <= 0) gameOver('聖棺的燭火熄滅了');
@@ -597,6 +631,7 @@ function hurtCoffin(dmg: number) {
 /** quiet = 光環的持續傷害：不擊退、不累積仇恨 */
 function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, stun = 0.25, quiet = false) {
   if (e.st === 'hold' || e.st === 'wait' || e.st === 'spawn' || e.hp <= 0) return false;
+  addStat('dmg', Math.min(dmg, e.hp)); // 超過剩餘血量的部分不算
   e.hp -= dmg;
   e.flash = 0.12;
   if (!quiet) e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
@@ -606,7 +641,7 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
   }
   addFx('spark', e.x, e.y, 0.15, 6, '#fff');
   if (e.hp <= 0) {
-    sfx.kill();
+    sfx.kill(); addStat('kills', 1);
     addFx('ring', e.x, e.y, 0.25, 12, EDEF[e.t].col);
     const { rw, rh } = dims();
     const r = Math.random();
@@ -692,7 +727,7 @@ function updatePlayer(dt: number) {
   }
   if (input.bP && B_KITS[sd.b].press() && combat && threatNow()) {
     // 在敵人預告的最後一小段按下 B = 精準。這一下一定躲得掉
-    p.precise = true;
+    p.precise = true; addStat('precise', 1);
     p.inv = Math.max(p.inv, PRECISE.window + 0.2);
     B_KITS[sd.b].precise();
   }
@@ -1058,6 +1093,7 @@ function updateProjs(dt: number) {
 // ───────────── 階段流程 ─────────────
 
 function updateFlow(dt: number) {
+  if (G.phase === 'combat') addStat('time', dt);
   // 慈愛聖棺：戰鬥中站在光環裡緩慢回復愛心
   if (G.phase === 'combat' && coffin().aura === 'mend') {
     const c = cpos(), p = G.p, run = G.run!;
@@ -1341,6 +1377,17 @@ export function update(dt: number) {
     if (ok) { sfx.door(); startNew(); } else if (input.bP) go('saint');
     return;
   }
+  if (g.screen === 'clear') {
+    // 這間房的結算：按下確認才回到整備。確認後 A 要重新算間隔，免得順手按到互動
+    if (g.sceneT > 0.5 && (input.aP || input.tapP || input.startP)) { g.screen = 'play'; g.prepAt = g.now; sfx.cue(); }
+    return;
+  }
+  if (g.screen === 'dying') {
+    // 敗北演出：字樣停一下、轉黑，然後進整局結算
+    g.endT += dt;
+    if (g.endT >= DEATH.hold + DEATH.fade + DEATH.black) { g.screen = 'over'; g.endT = 0; }
+    return;
+  }
   if (g.screen === 'over') {
     g.endT += dt;
     if (g.endT > 0.8 && (input.aP || input.tapP || input.startP)) go('title');
@@ -1397,6 +1444,10 @@ export function update(dt: number) {
     }
     if (tr.t >= walk + CARRY.fade * 2) g.trans = null;
     return;
+  }
+  if (g.clearT > 0) {
+    g.clearT -= dt;
+    if (g.clearT <= 0 && g.screen === 'play') { g.screen = 'clear'; g.sceneT = 0; }
   }
   // 戰鬥中兩顆選單鍵都只是暫停；整備階段才看得到地圖
   if (g.phase === 'prep') {

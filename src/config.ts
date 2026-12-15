@@ -192,4 +192,9 @@ export const WAVE = {
 /** 抬棺出發的動畫：走幾步、每步多久、每步幾像素。走完才轉暗換房間 */
 export const CARRY = { steps: 3, stepT: 0.28, stepLen: 7, fade: 0.25 };
 
+/** 打完一間房，隔多久跳出結算畫面（讓最後一擊看得清楚） */
+export const CLEAR_DELAY = 0.7;
+/** 敗北演出：字樣幾秒後開始轉黑、轉黑花多久、全黑後停多久才進結算 */
+export const DEATH = { hold: 1.1, fade: 0.9, black: 0.5 };
+
 export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };
