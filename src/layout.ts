@@ -5,6 +5,7 @@
 //   #  牆／柱：不能走、擋子彈、打不壞
 //   x  可破壞物：不能走、擋子彈，玩家和敵人的攻擊、子彈都會打壞
 //   o  坑：不能走，但子彈和會飛的敵人過得去
+//   ~  岩漿：玩家可以走但會持續受傷；地面的敵人不會進去；子彈和會飛的敵人過得去
 //   C  聖棺的位置（底下是地板）
 //
 // 模板只畫牆內的範圍，寬高是房間格數各減 2。進房間前會隨機左右、上下鏡射，
@@ -13,7 +14,9 @@
 import { TILE, SIZES, SizeK, type RTag } from './config';
 import type { Room, Dir4 } from './map';
 
-export const T_FLOOR = '.', T_WALL = '#', T_BREAK = 'x', T_PIT = 'o';
+export const T_FLOOR = '.', T_WALL = '#', T_BREAK = 'x', T_PIT = 'o', T_LAVA = '~';
+/** 誰在走：true＝會飛的敵人、false＝地面的敵人、'player'＝玩家（可以踩岩漿） */
+export type Mover = boolean | 'player';
 
 export const TEMPLATES: Record<SizeK, string[][]> = {
   S: [
@@ -47,6 +50,14 @@ export const TEMPLATES: Record<SizeK, string[][]> = {
       '..C...x.',
       '..#...x.',
       '........',
+      '........',
+    ],
+    [ // 岩漿
+      '........',
+      '.~....~.',
+      '...C....',
+      '........',
+      '.~....~.',
       '........',
     ],
   ],
@@ -99,6 +110,16 @@ export const TEMPLATES: Record<SizeK, string[][]> = {
       '............',
       '.x..x..x..x.',
       '............',
+      '............',
+    ],
+    [ // 岩漿
+      '............',
+      '..~~....~~..',
+      '..~......~..',
+      '.....C......',
+      '............',
+      '..~......~..',
+      '..~~....~~..',
       '............',
     ],
   ],
@@ -156,6 +177,20 @@ export const TEMPLATES: Record<SizeK, string[][]> = {
       '..#..#..',
       '...C....',
       '..#..#..',
+      '........',
+      '........',
+    ],
+    [ // 岩漿
+      '........',
+      '........',
+      '........',
+      '~~~..~~~',
+      '........',
+      '...C....',
+      '........',
+      '........',
+      '~~~..~~~',
+      '........',
       '........',
       '........',
     ],
@@ -251,6 +286,24 @@ export const TEMPLATES: Record<SizeK, string[][]> = {
       '..................',
       '..................',
     ],
+    [ // 岩漿
+      '..................',
+      '..................',
+      '...~~~~....~~~~...',
+      '...~..........~...',
+      '...~..........~...',
+      '..................',
+      '......x....x......',
+      '........C.........',
+      '..................',
+      '......x....x......',
+      '..................',
+      '...~..........~...',
+      '...~..........~...',
+      '...~~~~....~~~~...',
+      '..................',
+      '..................',
+    ],
   ],
 };
 
@@ -299,12 +352,12 @@ export function setTile(room: Room, tx: number, ty: number, ch: string) {
 export const coffinPx = (room: Room) => ({ x: room.cx * TILE + TILE / 2, y: room.cy * TILE + TILE / 2 });
 
 /** 這個格子擋不擋路。fly = 會飛（坑擋不住） */
-export const solid = (ch: string, fly: boolean) => ch === T_WALL || ch === T_BREAK || (ch === T_PIT && !fly);
+export const solid = (ch: string, fly: Mover) => ch === T_WALL || ch === T_BREAK || (ch === T_PIT && fly !== true) || (ch === T_LAVA && fly === false);
 /** 這個格子擋不擋子彈（坑不擋） */
 export const blocksShot = (ch: string) => ch === T_WALL || ch === T_BREAK;
 
 /** 半徑 r 的圓形物體放在 (x, y) 會不會卡到東西 */
-export function blocked(room: Room, x: number, y: number, r: number, fly = false): boolean {
+export function blocked(room: Room, x: number, y: number, r: number, fly: Mover = false): boolean {
   const x0 = Math.floor((x - r) / TILE), x1 = Math.floor((x + r) / TILE);
   const y0 = Math.floor((y - r) / TILE), y1 = Math.floor((y + r) / TILE);
   for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
@@ -321,7 +374,7 @@ export function blocked(room: Room, x: number, y: number, r: number, fly = false
  * 用圓形的好處是轉角會自然滑過去，身體和通道一樣寬時也擠得進去
  * （用方形的話，位置只要偏一個像素就會被牆角頂住、永遠進不去）。
  */
-export function pushOutTiles(room: Room, o: { x: number; y: number }, r: number, fly = false) {
+export function pushOutTiles(room: Room, o: { x: number; y: number }, r: number, fly: Mover = false) {
   for (let pass = 0; pass < 3; pass++) {
     let moved = false;
     const x0 = Math.floor((o.x - r) / TILE), x1 = Math.floor((o.x + r) / TILE);
@@ -449,7 +502,8 @@ export function roomTags(room: Room): RTag[] {
   if (n(T_PIT) >= 4) tags.push('pits');
   if (n(T_BREAK) >= 3) tags.push('cover');
   if (n(T_WALL) >= 6) tags.push('walled');
-  if (n(T_PIT) + n(T_BREAK) + n(T_WALL) <= 4) tags.push('open');
+  if (n(T_LAVA) >= 3) tags.push('lava');
+  if (n(T_PIT) + n(T_BREAK) + n(T_WALL) + n(T_LAVA) <= 4) tags.push('open');
   return tags;
 }
 

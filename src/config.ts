@@ -100,9 +100,9 @@ export type PatternId = 'single' | 'fan3' | 'curve2';
 export type ETag = 'melee' | 'ranged' | 'heavy' | 'light' | 'flyer' | 'aoe' | 'charger' | 'control' | 'summoner' | 'barrage' | 'static';
 /**
  * 房間標籤：描述這間房的地形。開局時依大小和格局自動貼上（layout.ts 的 roomTags）。
- * tight 小房間／vast 大房間／open 幾乎沒障礙／walled 牆柱多／cover 有可破壞的掩體／pits 有坑
+ * tight 小房間／vast 大房間／open 幾乎沒障礙／walled 牆柱多／cover 有可破壞的掩體／pits 有坑／lava 有岩漿
  */
-export type RTag = 'tight' | 'vast' | 'open' | 'walled' | 'cover' | 'pits';
+export type RTag = 'tight' | 'vast' | 'open' | 'walled' | 'cover' | 'pits' | 'lava';
 export const EDEF: Record<EType, {
   hp: number; spd: number; r: number; wind: number; rec: number; reach: number; wid: number;
   dmg: number; thP: number; thC: number; col: string; minDepth: number; weight: number; armor: boolean;
@@ -133,7 +133,7 @@ export const EDEF: Record<EType, {
   // 遠程，偏好玩家
   spitter: { hp: 4, spd: 19, r: 5, wind: 1.15, rec: 1.8, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false, fly: false, near: 36, far: 100, shot: 9, cost: 3, tags: ['ranged', 'light'], needs: [], avoid: [], likes: { vast: 1.5, pits: 1.5 } },
   // 蝙蝠：會飛越坑，射程短，要貼近才出手；血少
-  bat: { hp: 3, spd: 27, r: 5, wind: 0.8, rec: 1.3, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 4, col: '#7a6cc0', minDepth: 2, weight: 2, armor: false, fly: true, near: 0, far: 50, shot: 1.15, cost: 2, tags: ['ranged', 'light', 'flyer'], needs: [], avoid: [], likes: { pits: 3 } },
+  bat: { hp: 3, spd: 27, r: 5, wind: 0.8, rec: 1.3, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 4, col: '#7a6cc0', minDepth: 2, weight: 2, armor: false, fly: true, near: 0, far: 50, shot: 1.15, cost: 2, tags: ['ranged', 'light', 'flyer'], needs: [], avoid: [], likes: { pits: 3, lava: 2 } },
   // ── 以下是各種基底的第一隻，數值都是佔位 ──
   // 投彈（單次爆炸，會擊退）：可以隔著牆丟
   bomber: { hp: 4, spd: 18, r: 6, wind: 1.3, rec: 1.9, reach: 0, wid: 0, dmg: 2, thP: 6, thC: 6, col: '#d08a3a', minDepth: 3, weight: 1.5, armor: false, fly: false, near: 0, far: 84, shot: 0, cost: 3, tags: ['ranged', 'aoe'], needs: [], avoid: [], likes: { walled: 1.5 }, atk: 'lob', lob: { radius: 20, pool: 0, tick: 0 }, push: 26 },
@@ -142,9 +142,9 @@ export const EDEF: Record<EType, {
   // 衝撞：對齊八方向後整隻衝過來，途中打得到、打到就中斷
   charger: { hp: 6, spd: 20, r: 7, wind: 1.0, rec: 1.5, reach: 0, wid: 0, dmg: 2, thP: 9, thC: 2, col: '#e06a8a', minDepth: 3, weight: 2, armor: false, fly: false, near: 0, far: 88, shot: 0, cost: 3, tags: ['melee', 'charger'], needs: [], avoid: [], likes: { open: 1.5, vast: 1.5 }, atk: 'charge', charge: { dist: 92, spd: 150 }, push: 18 },
   // 擊退者：近戰，打中會把人推很遠
-  basher: { hp: 7, spd: 21, r: 7, wind: 1.1, rec: 1.2, reach: 26, wid: 20, dmg: 1, thP: 9, thC: 2, col: '#b07a50', minDepth: 4, weight: 1.5, armor: false, fly: false, near: 0, far: 0, shot: 0, cost: 3, tags: ['melee', 'control'], needs: [], avoid: [], likes: { pits: 1.5 }, push: 38 },
+  basher: { hp: 7, spd: 21, r: 7, wind: 1.1, rec: 1.2, reach: 26, wid: 20, dmg: 1, thP: 9, thC: 2, col: '#b07a50', minDepth: 4, weight: 1.5, armor: false, fly: false, near: 0, far: 0, shot: 0, cost: 3, tags: ['melee', 'control'], needs: [], avoid: [], likes: { pits: 1.5, lava: 2 }, push: 38 },
   // 拉近者：射擊，打中會把人拉過去
-  hooker: { hp: 4, spd: 18, r: 5, wind: 1.1, rec: 2.0, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 2, col: '#3aa0a8', minDepth: 5, weight: 1.5, armor: false, fly: false, near: 0, far: 96, shot: 1.9, cost: 3, tags: ['ranged', 'control'], needs: [], avoid: [], likes: {}, push: -44 },
+  hooker: { hp: 4, spd: 18, r: 5, wind: 1.1, rec: 2.0, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 2, col: '#3aa0a8', minDepth: 5, weight: 1.5, armor: false, fly: false, near: 0, far: 96, shot: 1.9, cost: 3, tags: ['ranged', 'control'], needs: [], avoid: [], likes: { lava: 2 }, push: -44 },
   // 巢穴：固定不動，定期生出雜兵（生出來的不佔預算）
   nest: { hp: 10, spd: 0, r: 8, wind: 1.6, rec: 5.0, reach: 0, wid: 0, dmg: 0, thP: 5, thC: 5, col: '#7a4a8a', minDepth: 4, weight: 1, armor: true, fly: false, near: 0, far: 0, shot: 0, cost: 5, tags: ['summoner', 'static', 'heavy'], needs: [], avoid: ['tight'], likes: { vast: 1.5 }, atk: 'summon', still: true, summon: { type: 'grunt', n: 2, max: 4 } },
   // 彈幕：一次三發的扇形
@@ -191,6 +191,13 @@ export const WAVE = {
 
 /** 抬棺出發的動畫：走幾步、每步多久、每步幾像素。走完才轉暗換房間 */
 export const CARRY = { steps: 3, stepT: 0.28, stepLen: 7, fade: 0.25 };
+
+/**
+ * 岩漿：玩家可以走上去，但站在上面會持續受傷（戰鬥中和整備中都會）。
+ * 地面的敵人不會走進去；會飛的和子彈照過。衝刺和無敵時間內不受傷。
+ * first：踩上去多久後第一次受傷；tick：之後每隔多久一次；inv：每次受傷後的無敵時間
+ */
+export const LAVA = { dmg: 1, first: 0.2, tick: 0.7, inv: 0.25 };
 
 /** 打完一間房，隔多久跳出結算畫面（讓最後一擊看得清楚） */
 export const CLEAR_DELAY = 0.7;

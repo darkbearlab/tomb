@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, type RTag,
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, LAVA, type RTag,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
@@ -10,8 +10,7 @@ import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx,
 import { saveRun, loadRun, clearRun } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
-  T_FLOOR, T_BREAK,
-} from './layout';
+  T_FLOOR, T_BREAK, T_LAVA, type Mover } from './layout';
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
@@ -74,6 +73,7 @@ export const G = {
   overWhy: '', overWord: '', endT: 0,
   stat: newStat(),   // 這間房這一場戰鬥的數據
   clearT: 0,         // 打完後倒數幾秒跳出結算畫面
+  lavaT: 0,          // 站在岩漿上：距離下一次受傷還有幾秒（不在岩漿上時是 -1）
   mode: 'normal',    // 遊戲模式：決定敗北、打完一間房時走哪一套流程（見 MODES）
   prepAt: -9, // 進入整備階段的時間；剛打完的瞬間不接受互動，避免連打 A 誤觸
   mapPick: null as null | { to: number; via: Dir4 }, // 出門確認：地圖上標出要去的房間
@@ -119,7 +119,7 @@ export const dims = () => roomPx(cur());
 export const cpos = () => G.carry ?? coffinPx(cur());
 
 /** 讓物體留在房間裡、推出障礙物和聖棺。fly = 會飛（坑擋不住） */
-function solve(o: { x: number; y: number }, r: number, fly = false) {
+function solve(o: { x: number; y: number }, r: number, fly: Mover = false) {
   const { rw, rh } = dims();
   const c = cpos();
   o.x = clamp(o.x, TILE + r, rw - TILE - r);
@@ -709,7 +709,7 @@ function updatePlayer(dt: number) {
     p.x += p.kx * dt; p.y += p.ky * dt;
     const f = Math.pow(0.002, dt); p.kx *= f; p.ky *= f;
     if (Math.hypot(p.kx, p.ky) < 6) p.kx = p.ky = 0;
-    solve(p, PLAYER.radius);
+    solve(p, PLAYER.radius, 'player');
   }
   const combat = G.phase !== 'prep';
   const run = G.run!;
@@ -788,7 +788,7 @@ function updatePlayer(dt: number) {
   p.x += mx * dt; p.y += my * dt;
   const { rw, rh } = dims();
   const r = PLAYER.radius;
-  solve(p, r);
+  solve(p, r, 'player');
   void rw; void rh;
 }
 
@@ -1037,7 +1037,7 @@ function updateEnemies(dt: number) {
       if (hold && !EDEF[e.t].still && e.st !== 'charge') { e.x -= dx / d * push; e.y -= dy / d * push; }
       else { p.x += dx / d * push; p.y += dy / d * push; }
     }
-    solve(p, PLAYER.radius);
+    solve(p, PLAYER.radius, 'player');
   }
   const mass = (e: Enemy) => massOf(e.t) * (e.st === 'charge' ? BODY.chargeMass : 1);
   for (let i = 0; i < live.length; i++) {
@@ -1094,6 +1094,23 @@ function updateProjs(dt: number) {
 
 function updateFlow(dt: number) {
   if (G.phase === 'combat') addStat('time', dt);
+  // 岩漿：腳下那一格是岩漿就持續受傷。擋不掉，但衝刺和無敵時間內不算
+  {
+    const p = G.p, run = G.run!;
+    if (tileAt(cur(), Math.floor(p.x / TILE), Math.floor(p.y / TILE)) === T_LAVA) {
+      if (G.lavaT < 0) G.lavaT = LAVA.first;
+      G.lavaT -= dt;
+      if (G.lavaT <= 0) {
+        G.lavaT = LAVA.tick;
+        if (p.inv <= 0 && p.st !== 'dash' && p.st !== 'ghost') {
+          run.hp -= LAVA.dmg; addStat('hurt', LAVA.dmg);
+          p.inv = LAVA.inv; G.shake = Math.max(G.shake, 0.1);
+          addFx('spark', p.x, p.y + 3, 0.25, 7, '#ff8a3a'); sfx.hurt();
+          if (run.hp <= 0) { gameOver('聖人倒下了'); return; }
+        }
+      }
+    } else G.lavaT = -1;
+  }
   // 慈愛聖棺：戰鬥中站在光環裡緩慢回復愛心
   if (G.phase === 'combat' && coffin().aura === 'mend') {
     const c = cpos(), p = G.p, run = G.run!;

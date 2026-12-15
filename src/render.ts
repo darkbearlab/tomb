@@ -3,7 +3,7 @@ import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
   saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear } from './game';
-import { T_WALL, T_BREAK, T_PIT } from './layout';
+import { T_WALL, T_BREAK, T_PIT, T_LAVA } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
 import { Dir4, desecration } from './map';
@@ -144,6 +144,14 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
         rect(c, x, y, TILE, TILE, '#07060a');
         // 上緣畫一條陰影，看得出是往下凹
         if ((room.grid[gy - 1]?.[gx] ?? T_WALL) !== T_PIT) rect(c, x, y, TILE, 3, '#15131b');
+      } else if (ch === T_LAVA) {
+        // 岩漿：橘紅底，幾塊亮斑慢慢錯開閃動
+        rect(c, x, y, TILE, TILE, '#b8401c');
+        const ph = Math.floor(performance.now() / 260) + gx * 3 + gy * 5;
+        rect(c, x + 2 + (ph % 3) * 3, y + 3, 5, 2, '#f08a2a');
+        rect(c, x + 8 - (ph % 2) * 4, y + 10, 4, 2, '#ffc24a');
+        if (ph % 4 === 0) rect(c, x + 6, y + 6, 2, 2, '#ffe9a8');
+        if ((room.grid[gy - 1]?.[gx] ?? T_WALL) !== T_LAVA) rect(c, x, y, TILE, 1, '#5a1c0c');
       }
     }
   }
