@@ -33,7 +33,7 @@ const rnd = Math.random;
 
 export function newRun(depth: number, breadth: number): Run {
   const rooms: Room[] = [];
-  const sizes: SizeK[] = ['S', 'M', 'M', 'L'];
+  const sizes: SizeK[] = ['S', 'M', 'M', 'T', 'L'];
   for (let r = 0; r < depth; r++)
     for (let c = 0; c < breadth; c++)
       rooms.push({

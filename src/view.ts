@@ -1,9 +1,8 @@
-/**
- * 兩套像素：
- * - 介面（HUD、按鈕、文字）：W×H 個介面像素，每個是 s 個實體像素
- * - 遊戲世界（房間、人物）：每個遊戲像素是 z 個實體像素，全遊戲統一
- */
-export const view = { W: 225, H: 488, s: 5, z: 7, dpr: 3, safeT: 0, safeB: 0 };
+/** 整個畫面是 W×H 個遊戲像素，每個是 s 個實體像素；世界和介面共用這一套 */
+export const view = { W: 225, H: 487, s: 5, dpr: 3, safeT: 0, safeB: 0 };
+
+/** 主畫面視窗（GBA SP 螢幕的位置）：貼著瀏海下緣，全寬，高 160 */
+export const viewport = () => ({ x: 0, y: view.safeT + 2, w: view.W, h: 160 });
 
 export const DX = [1, 0.7071, 0, -0.7071, -1, -0.7071, 0, 0.7071];
 export const DY = [0, 0.7071, 1, 0.7071, 0, -0.7071, -1, -0.7071];

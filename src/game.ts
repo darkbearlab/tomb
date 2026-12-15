@@ -1,10 +1,10 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, HEAL, SWINGS, COMBO, MIRACLE_NEED,
-  AURA_R, AURA_SLOW, EDEF, EType, THREAT, WAVE, DROP,
+  AURA_R, AURA_SLOW, EDEF, EType, THREAT, WAVE, DROP, CAM, VIEW_H,
 } from './config';
 import { input } from './input';
 import { sfx } from './audio';
-import { DX, DY, snap8, clamp, view } from './view';
+import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, BTN_STEP } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
 import { saveRun, loadRun, clearRun } from './save';
@@ -27,7 +27,7 @@ export const COFFIN_R = 11;
 
 /** 暫停畫面上調按鈕大小的兩顆鍵的位置 */
 export function pauseButtons() {
-  const y = Math.round(view.H * 0.34) + 62;
+  const y = viewport().y + VIEW_H + 78;
   return { y, minus: { x: view.W / 2 - 62, y }, plus: { x: view.W / 2 + 62, y } };
 }
 
@@ -36,6 +36,7 @@ export const G = {
   run: null as Run | null,
   phase: 'prep' as Phase,
   now: 0, hitstop: 0, bullet: 0, flash: 0, shake: 0, coffinFlash: 0,
+  cam: { x: 0, y: 0, tx: 0, ty: 0 }, // 攝影機對準的房間座標（視窗中心）
   p: {
     x: 0, y: 0, dir: 2, st: 'idle' as PState, t: 0, step: 0, endAt: -9, buf: 0, hitDone: false,
     inv: 0, dashCd: 0, ddir: 0, precise: false, holdT: 0, chargeT: 0, cued: false, cueT: 0,
@@ -88,6 +89,27 @@ function resetRoomState() {
   p.st = 'idle'; p.step = 0; p.buf = 0; p.inv = 0; p.dashCd = 0; p.holdT = 0; p.endAt = -9;
 }
 
+/**
+ * 攝影機：平常對著聖棺（房間中央）。房間比視窗大時，玩家走出中央的死區，
+ * 攝影機才跟著推過去，並且不會超出房間邊界。snap = 換房間時直接到位。
+ */
+function updateCam(dt: number, snap = false) {
+  const { rw, rh } = dims();
+  const cam = G.cam, p = G.p;
+  const axis = (pos: number, cur: number, size: number, v: number, dz: number) => {
+    if (size <= v) return size / 2;
+    let t = cur;
+    if (pos > t + dz) t = pos - dz; else if (pos < t - dz) t = pos + dz;
+    return clamp(t, v / 2, size - v / 2);
+  };
+  if (snap) { cam.tx = rw / 2; cam.ty = rh / 2; }
+  cam.tx = axis(p.x, cam.tx, rw, view.W, view.W * CAM.dzX);
+  cam.ty = axis(p.y, cam.ty, rh, VIEW_H, VIEW_H * CAM.dzY);
+  const k = snap ? 1 : Math.min(1, dt * CAM.ease);
+  cam.x += (cam.tx - cam.x) * k;
+  cam.y += (cam.ty - cam.y) * k;
+}
+
 function placePlayer(via?: Dir4) {
   const { rw, rh } = dims();
   if (via) {
@@ -99,6 +121,7 @@ function placePlayer(via?: Dir4) {
   } else {
     G.p.x = rw / 2; G.p.y = rh / 2 + 28; G.p.dir = 2;
   }
+  updateCam(0, true);
 }
 
 export function startNew() {
@@ -636,6 +659,7 @@ export function update(dt: number) {
   if (g.bullet > 0) g.bullet -= dt;
 
   updatePlayer(dt);
+  updateCam(dt);
   if (g.screen !== 'play') return;
   updateEnemies(edt);
   if (g.screen !== 'play') return;

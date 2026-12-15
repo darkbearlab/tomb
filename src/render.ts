@@ -1,5 +1,5 @@
 import { TILE, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, SWINGS, COMBO, MIRACLE_NEED, AURA_R, EDEF } from './config';
-import { view, DX, DY } from './view';
+import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState } from './input';
 import { G, cur, dims, doorPos, interactables, pauseButtons, COFFIN_R } from './game';
 import { settings } from './settings';
@@ -22,25 +22,13 @@ function disc(c: Ctx, x: number, y: number, r: number, col: string) {
   c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
 }
 
-/** 房間在畫面上的位置：水平置中，重心放在畫面上方約五分之二以內 */
-function roomOrigin() {
-  const { W, H, safeT, s } = view;
-  const { rw, rh } = dims();
-  // 遊戲世界用全遊戲統一的倍率 view.z（見 config 的 VIEW_W），每個房間裡像素都一樣大
-  const k = view.z / s;
-  const dw = rw * k, dh = rh * k;
-  // 上緣要讓開 HUD：往上的門是主要的前進方向，不能被蓋住
-  const cy = Math.max(safeT + 32 + dh / 2, Math.round(H * 0.34));
-  const snap = (v: number) => Math.round(v * s) / s; // 對齊實體像素
-  return { ox: snap((W - dw) / 2), oy: snap(cy - dh / 2), rw, rh, k, dw, dh };
-}
-
-/** 房間外的黑暗（全版鋪滿） */
-function drawVoid(c: Ctx) {
-  const { W, H } = view;
-  for (let y = 0; y < H; y += TILE)
-    for (let x = 0; x < W; x += TILE)
-      if (((x + y) / TILE) & 1) rect(c, x, y, TILE, TILE, '#0f0d15');
+/** 主畫面視窗裡，房間外的黑暗。跟著攝影機一起捲動 */
+function drawVoid(c: Ctx, vp: { y: number; w: number; h: number }, ox: number, oy: number) {
+  rect(c, 0, vp.y, vp.w, vp.h, '#07060a');
+  const x0 = ((ox % 32) + 32) % 32 - 32, y0 = ((oy % 32) + 32) % 32 - 32;
+  for (let y = y0; y < vp.h; y += TILE)
+    for (let x = x0; x < vp.w; x += TILE)
+      if ((Math.round((x - x0) / TILE) + Math.round((y - y0) / TILE)) & 1) rect(c, x, vp.y + y, TILE, TILE, '#0f0d15');
 }
 
 export function render(c: Ctx) {
@@ -54,26 +42,43 @@ export function render(c: Ctx) {
   const sh = G.shake > 0 ? 2 : 0;
   const sx = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
   const sy = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
-  const o = roomOrigin();
-  drawVoid(c);
+  // 主畫面視窗：只畫視窗範圍內的東西，房間依攝影機位置捲動
+  const vp = viewport();
+  const { rw, rh } = dims();
+  const ox = Math.round(vp.w / 2 - G.cam.x), oy = Math.round(vp.h / 2 - G.cam.y);
   c.save();
-  c.translate(o.ox + sx, o.oy + sy);
-  c.scale(o.k, o.k);
-  drawRoom(c, o.rw, o.rh);
+  c.beginPath(); c.rect(0, vp.y, vp.w, vp.h); c.clip();
+  drawVoid(c, vp, ox, oy);
+  c.translate(ox + sx, vp.y + oy + sy);
+  drawRoom(c, rw, rh);
   c.restore();
 
-  if (G.bullet > 0) rect(c, 0, 0, W, H, 'rgba(90,170,255,0.10)');
+  // 下一波的門在畫面外時，在視窗邊緣亮紅條提示方向
+  const pulse = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(performance.now() / 90));
+  for (const w of G.warn) {
+    const d = doorPos(w.door, rw, rh);
+    const dx = d.x + ox, dy = d.y + oy;
+    c.globalAlpha = pulse;
+    if (dy < 0) rect(c, clampN(dx - 24, 0, vp.w - 48), vp.y, 48, 3, '#ff3b30');
+    else if (dy > vp.h) rect(c, clampN(dx - 24, 0, vp.w - 48), vp.y + vp.h - 3, 48, 3, '#ff3b30');
+    else if (dx < 0) rect(c, 0, vp.y + clampN(dy - 24, 0, vp.h - 48), 3, 48, '#ff3b30');
+    else if (dx > vp.w) rect(c, vp.w - 3, vp.y + clampN(dy - 24, 0, vp.h - 48), 3, 48, '#ff3b30');
+    c.globalAlpha = 1;
+  }
+
+  if (G.bullet > 0) rect(c, 0, vp.y, vp.w, vp.h, 'rgba(90,170,255,0.10)');
+  rect(c, 0, vp.y + vp.h, W, 1, '#2a2733');
   drawHud(c);
   if (G.banner.t > 0) {
-    const y = o.oy + Math.min(40, o.dh * 0.25);
+    const y = vp.y + 22;
     c.globalAlpha = Math.min(1, G.banner.t * 3);
     rect(c, W / 2 - 46, y - 8, 92, 16, 'rgba(0,0,0,0.6)');
     text(c, G.banner.s, W / 2, y, 10, '#ffe9a8', 'center');
     c.globalAlpha = 1;
   }
   if (G.phase === 'prep' && G.prompt && G.screen === 'play') {
-    const y = o.oy + o.dh + 12;
-    rect(c, 8, y - 8, W - 16, 16, 'rgba(0,0,0,0.55)');
+    const y = vp.y + vp.h + 42;
+    rect(c, 6, y - 9, W - 12, 18, 'rgba(255,255,255,0.08)');
     text(c, G.prompt, W / 2, y, 9, '#fff', 'center');
   }
   drawControls(c);
@@ -237,9 +242,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
 
 function drawHud(c: Ctx) {
   const run = G.run!;
-  const { W, safeT } = view;
-  const y = safeT + 6;
-  rect(c, 0, 0, W, y + 22, 'rgba(0,0,0,0.35)');
+  // 系統區：主畫面視窗的正下方
+  const { W } = view;
+  const vp = viewport();
+  const y = vp.y + vp.h + 8;
   for (let i = 0; i < PLAYER_HP / 2; i++) {
     const x = 6 + i * 10, v = run.hp - i * 2;
     rect(c, x, y, 8, 7, '#3a1b1e');
@@ -295,7 +301,7 @@ function drawControls(c: Ctx) {
 function overlay(c: Ctx, title: string, lines: string[], col = '#fff') {
   const { W, H } = view;
   rect(c, 0, 0, W, H, 'rgba(0,0,0,0.72)');
-  const y = Math.round(H * 0.34);
+  const y = viewport().y + 60;
   text(c, title, W / 2, y, 16, col, 'center');
   lines.forEach((s, i) => text(c, s, W / 2, y + 26 + i * 14, 10, '#cfc9ba', 'center'));
 }

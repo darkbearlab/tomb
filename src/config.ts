@@ -14,20 +14,27 @@ export const DEPTH = num('depth', 13);
 export const BREADTH = num('breadth', 3);
 
 /**
- * 像素預算：螢幕寬度至少看得到 160 個遊戲像素（= 10 格，和 Game Boy 同寬）。
- * 整個遊戲世界用同一個放大倍率：一個遊戲像素 = floor(螢幕實體寬 / 160) 個實體像素。
- * iPhone 11 Pro 是 7 倍（1120 / 1125），地圖和人物的像素一樣大。
+ * 像素預算：主畫面是螢幕上方一個橫的視窗，225×160 個遊戲像素（14×10 格），
+ * 位置和比例對應 GBA SP 的螢幕（GBA 是 240×160）。
+ * 全遊戲（世界和介面）用同一個倍率：一個像素 = round(螢幕實體寬 / 225) 個實體像素。
+ * iPhone 11 Pro 剛好 5 倍。
  */
-export const VIEW_W = 160;
-/** 房間的最大尺寸（格，含牆）。寬 10 格剛好貼齊螢幕；高 12 格是按鈕上方放得下的上限 */
-export const ROOM_MAX = { w: 10, h: 12 };
+export const VIEW_W = 225;
+export const VIEW_H = 160;
 
-export type SizeK = 'S' | 'M' | 'L';
-/** 房間大小：格數（含牆）、點燈要的蠟燭數、生怪基數 [佔位]。長寬都用偶數，2 格寬的門才會對齊格線 */
+/** 攝影機死區：玩家離視窗中心超過這個比例（佔視窗的寬／高）才開始跟隨 */
+export const CAM = { dzX: 0.2, dzY: 0.22, ease: 8 };
+
+export type SizeK = 'S' | 'M' | 'T' | 'L';
+/**
+ * 房間大小：格數（含牆）、點燈要的蠟燭數、生怪基數 [佔位]。
+ * 長寬都用偶數，2 格寬的門才會對齊格線。比視窗大的房間由攝影機跟隨玩家捲動。
+ */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number }> = {
-  S: { w: 8, h: 8, cost: 1, base: 2 },
-  M: { w: 10, h: 10, cost: 2, base: 3 },
-  L: { w: 10, h: 12, cost: 3, base: 4 },
+  S: { w: 10, h: 8, cost: 1, base: 2 },  // 小：視窗裡置中
+  M: { w: 14, h: 10, cost: 2, base: 3 }, // 中：剛好填滿視窗
+  T: { w: 10, h: 14, cost: 2, base: 3 }, // 直長：上下捲動
+  L: { w: 14, h: 14, cost: 3, base: 4 }, // 大：填滿寬度，上下捲動
 };
 
 // 生命以「半格」為單位
