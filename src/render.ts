@@ -1,8 +1,9 @@
-import { TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF } from './config';
+import { TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
-  saint, coffin, coffinMax, auraSlow, empowered } from './game';
+  saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear } from './game';
+import { T_WALL, T_BREAK, T_PIT } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
 import { Dir4, desecration } from './map';
@@ -114,6 +115,28 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     for (let x = TILE; x < rw - TILE; x += TILE)
       rect(c, x, y, TILE, TILE, ((x + y) / TILE) & 1 ? fa : fb);
 
+  // 格局：牆柱、可破壞物、坑
+  for (let gy = 0; gy < room.grid.length; gy++) {
+    const row = room.grid[gy];
+    for (let gx = 0; gx < row.length; gx++) {
+      const ch = row[gx], x = (gx + 1) * TILE, y = (gy + 1) * TILE;
+      if (ch === T_WALL) {
+        rect(c, x, y, TILE, TILE, room.lit ? '#3a3428' : '#211f29');
+        rect(c, x + 1, y + 1, TILE - 2, TILE - 5, room.lit ? '#8a7d5e' : '#56526a');
+        rect(c, x + 1, y + 1, TILE - 2, 2, room.lit ? '#a3956f' : '#6b6680');
+      } else if (ch === T_BREAK) {
+        rect(c, x + 2, y + 3, TILE - 4, TILE - 5, '#5a4020');
+        rect(c, x + 3, y + 4, TILE - 6, TILE - 7, '#9a6f3a');
+        rect(c, x + 3, y + 8, TILE - 6, 1, '#5a4020');
+        rect(c, x + 7, y + 4, 1, TILE - 7, '#5a4020');
+      } else if (ch === T_PIT) {
+        rect(c, x, y, TILE, TILE, '#07060a');
+        // 上緣畫一條陰影，看得出是往下凹
+        if ((room.grid[gy - 1]?.[gx] ?? T_WALL) !== T_PIT) rect(c, x, y, TILE, 3, '#15131b');
+      }
+    }
+  }
+
   // 門
   const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 90);
   for (const d of Object.keys(room.doors) as Dir4[]) {
@@ -138,10 +161,11 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     }
   }
 
-  // 聖棺光環
-  c.globalAlpha = 0.08; disc(c, rw / 2, rh / 2, auraR(), coffin().col); c.globalAlpha = 0.3;
+  // 聖棺光環（棺位由格局決定，不一定在正中央）
+  const cf0 = cpos(), kx = cf0.x, ky = cf0.y;
+  c.globalAlpha = 0.08; disc(c, kx, ky, auraR(), coffin().col); c.globalAlpha = 0.3;
   c.strokeStyle = coffin().col; c.lineWidth = 1;
-  c.beginPath(); c.arc(rw / 2, rh / 2, auraR(), 0, Math.PI * 2); c.stroke();
+  c.beginPath(); c.arc(kx, ky, auraR(), 0, Math.PI * 2); c.stroke();
   c.globalAlpha = 1;
 
   // 燈台
@@ -174,21 +198,29 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     const k = 1 - e.tm / d.wind;
     c.save();
     c.translate(e.x, e.y); c.rotate(e.dir * Math.PI / 4);
-    if (e.t === 'spitter') { c.fillStyle = `rgba(255,80,60,${0.15 + 0.3 * k})`; c.fillRect(0, -1.5, 140, 3); }
-    else {
+    // 預告的最後一小段是「精準時機」：這時候按 B 有獎勵。用亮藍色標出來
+    const hot = inWindow(e);
+    const kw = Math.max(0, 1 - PRECISE.window / d.wind); // 精準時機從進度條的哪裡開始
+    if (d.shot > 0) {
+      const len = Math.min(140, PROJ_SPEED * d.shot);
+      c.fillStyle = hot ? 'rgba(120,230,255,0.85)' : `rgba(255,80,60,${0.15 + 0.3 * k})`;
+      c.fillRect(0, hot ? -2.5 : -1.5, len, hot ? 5 : 3);
+    } else {
       c.fillStyle = `rgba(255,80,60,${0.18 + 0.4 * k})`; c.fillRect(0, -d.wid / 2, d.reach, d.wid);
-      c.fillStyle = 'rgba(255,230,200,0.6)'; c.fillRect(0, -d.wid / 2, d.reach * k, d.wid);
+      c.fillStyle = 'rgba(120,230,255,0.28)'; c.fillRect(d.reach * kw, -d.wid / 2, d.reach * (1 - kw), d.wid);
+      c.fillStyle = hot ? 'rgba(120,230,255,0.9)' : 'rgba(255,230,200,0.6)'; c.fillRect(0, -d.wid / 2, d.reach * k, d.wid);
+      if (hot) { c.strokeStyle = '#fff'; c.lineWidth = 1; c.strokeRect(0.5, -d.wid / 2 + 0.5, d.reach - 1, d.wid - 1); }
     }
     c.restore();
   }
 
   // 聖棺
   const cf = G.coffinFlash > 0;
-  rect(c, rw / 2 - 7, rh / 2 - 11, 14, 22, cf ? '#fff' : '#8a6a3a');
-  rect(c, rw / 2 - 5, rh / 2 - 9, 10, 18, cf ? '#fff' : '#c9a84a');
-  rect(c, rw / 2 - 5, rh / 2 + 6, 10, 3, cf ? '#fff' : coffin().col); // 底部一條顏色：哪一具聖棺
-  rect(c, rw / 2 - 1, rh / 2 - 6, 2, 10, '#5a4320');
-  rect(c, rw / 2 - 3, rh / 2 - 3, 6, 2, '#5a4320');
+  rect(c, kx - 7, ky - 11, 14, 22, cf ? '#fff' : '#8a6a3a');
+  rect(c, kx - 5, ky - 9, 10, 18, cf ? '#fff' : '#c9a84a');
+  rect(c, kx - 5, ky + 6, 10, 3, cf ? '#fff' : coffin().col); // 底部一條顏色：哪一具聖棺
+  rect(c, kx - 1, ky - 6, 2, 10, '#5a4320');
+  rect(c, kx - 3, ky - 3, 6, 2, '#5a4320');
 
   // 敵人
   for (const e of G.enemies) {
@@ -201,7 +233,14 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
       continue;
     }
-    rect(c, e.x - d.r, e.y - d.r, d.r * 2, d.r * 2, e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : d.col);
+    const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : d.col;
+    if (d.fly) {
+      // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子
+      const flap = Math.floor(performance.now() / 110) % 2 ? 2 : -1;
+      rect(c, e.x - 4, e.y + 7, 8, 2, 'rgba(0,0,0,0.35)');
+      rect(c, e.x - 3, e.y - 5, 6, 7, ecol);
+      rect(c, e.x - 9, e.y - 5 + flap, 6, 3, ecol); rect(c, e.x + 3, e.y - 5 + flap, 6, 3, ecol);
+    } else rect(c, e.x - d.r, e.y - d.r, d.r * 2, d.r * 2, ecol);
     // 目前盯著誰：白點＝玩家，金點＝聖棺
     rect(c, e.x - 1, e.y - d.r - 3, 2, 2, e.thP >= e.thC ? '#fff' : '#ffcf5a');
   }
@@ -236,10 +275,27 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     if (p.st === 'ghost') { c.strokeStyle = '#e0a0ff'; c.lineWidth = 1; c.strokeRect(p.x - 7.5, p.y - 8.5, 15, 17); }
     if (p.st === 'guard') { // 盾：擋得住面向的方向和左右各一格
       const a = p.dir * Math.PI / 4;
-      c.strokeStyle = G.now - p.bAt <= BCFG.guard.precise ? '#fff' : '#ffe08a'; c.lineWidth = 3;
+      c.strokeStyle = '#ffe08a'; c.lineWidth = 3;
       c.beginPath(); c.arc(p.x, p.y, 11, a - 1.0, a + 1.0); c.stroke();
     }
     rect(c, p.x + DX[p.dir] * 5 - 1.5, p.y + DY[p.dir] * 5 - 1.5, 3, 3, '#fff3c4');
+  }
+  // 節拍條：揮完第 1、2 下之後，游標從左跑到右。
+  // 綠色區段按 A = 接下一下連段；金色區段按 A = 停頓後的重擊；灰色 = 按了會從頭來
+  if (G.phase !== 'prep' && (p.step === 1 || p.step === 2) && (p.st === 'swing' || p.st === 'idle')) {
+    const sw = saint().swings[p.step]!;
+    const total = sw.dur + COMBO.delayEnd;
+    const t = p.st === 'swing' ? p.t : sw.dur + (G.now - p.endAt);
+    if (t <= total) {
+      const bw = 30, bx = Math.round(p.x - bw / 2), by = Math.round(p.y + 10);
+      const X = (v: number) => bx + Math.round(bw * Math.min(1, v / total));
+      const g0 = Math.max(0, sw.dur * COMBO.cancel - COMBO.buffer), g1 = sw.dur + COMBO.chain;
+      rect(c, bx - 1, by - 1, bw + 2, 5, 'rgba(0,0,0,0.55)');
+      rect(c, bx, by, bw, 3, '#4a4658');
+      rect(c, X(g0), by, X(g1) - X(g0), 3, '#6fe08a');
+      if (p.step === 2) rect(c, X(g1), by, X(total) - X(g1), 3, '#ffcf5a');
+      rect(c, X(t) - 1, by - 2, 2, 7, '#fff');
+    }
   }
   if (p.st === 'charge') {
     const k = Math.min(1, p.chargeT / COMBO.chargeFull);
@@ -247,7 +303,11 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, p.x - 6, p.y - 11, 12 * k, 2, k >= 1 ? '#fff' : '#ffb347');
   }
 
-  for (const b of G.projs) { rect(c, b.x - 2, b.y - 2, 4, 4, '#9cff8a'); rect(c, b.x - 1, b.y - 1, 2, 2, '#fff'); }
+  for (const b of G.projs) {
+    const hot = projNear(b); // 快打到了：現在按 B 是精準
+    if (hot) { c.strokeStyle = 'rgba(120,230,255,0.9)'; c.lineWidth = 1; c.strokeRect(b.x - 4.5, b.y - 4.5, 9, 9); }
+    rect(c, b.x - 2, b.y - 2, 4, 4, hot ? '#78e6ff' : '#9cff8a'); rect(c, b.x - 1, b.y - 1, 2, 2, '#fff');
+  }
 
   for (const f of G.fx) {
     const k = f.t / f.life;

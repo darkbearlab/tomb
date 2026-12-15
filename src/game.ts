@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED,
+  AURA_R, EDEF, EType, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
@@ -8,6 +8,10 @@ import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
 import { saveRun, loadRun, clearRun } from './save';
+import {
+  coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
+  T_FLOOR, T_BREAK,
+} from './layout';
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
@@ -24,7 +28,7 @@ export interface Enemy {
   md: number; // 目前的移動方向（八方向），-1 = 還沒決定
   bt: number; // 在焚香光環裡累積的時間
 }
-export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number }
+export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; life: number }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
 export interface Wave { dist: number; groups: { door: Dir4 | null; types: EType[] }[] }
 export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic'; x: number; y: number; dir?: Dir4; item?: Item }
@@ -98,6 +102,37 @@ export function relicRows() {
 
 export const cur = (): Room => G.run!.rooms[G.run!.cur];
 export const dims = () => roomPx(cur());
+/** 聖棺中心的像素座標（每個房間的格局自己決定棺位） */
+export const cpos = () => coffinPx(cur());
+
+/** 讓物體留在房間裡、推出障礙物和聖棺。fly = 會飛（坑擋不住） */
+function solve(o: { x: number; y: number }, r: number, fly = false) {
+  const { rw, rh } = dims();
+  const c = cpos();
+  o.x = clamp(o.x, TILE + r, rw - TILE - r);
+  o.y = clamp(o.y, TILE + r, rh - TILE - r);
+  pushOutTiles(cur(), o, r, fly);
+  pushOut(o, c.x, c.y, r);
+}
+
+/** 打壞一格可破壞物：變成地板，有機會掉蠟燭 */
+function breakTile(tx: number, ty: number) {
+  const room = cur();
+  if (tileAt(room, tx, ty) !== T_BREAK) return false;
+  setTile(room, tx, ty, T_FLOOR);
+  const x = tx * TILE + TILE / 2, y = ty * TILE + TILE / 2;
+  addFx('ring', x, y, 0.25, 12, '#b08a5a');
+  if (Math.random() < DROP.crate) room.items.push({ t: 'candle', x, y });
+  sfx.kill();
+  return true;
+}
+
+/** 打壞一個範圍內的可破壞物。hit(x, y) 判斷格子中心有沒有被打到 */
+function breakIn(x0: number, y0: number, x1: number, y1: number, hit: (x: number, y: number) => boolean) {
+  for (let ty = Math.floor(y0 / TILE); ty <= Math.floor(y1 / TILE); ty++)
+    for (let tx = Math.floor(x0 / TILE); tx <= Math.floor(x1 / TILE); tx++)
+      if (tileAt(cur(), tx, ty) === T_BREAK && hit(tx * TILE + TILE / 2, ty * TILE + TILE / 2)) breakTile(tx, ty);
+}
 
 export function doorPos(dir: Dir4, rw: number, rh: number) {
   switch (dir) {
@@ -152,7 +187,7 @@ function updateCam(dt: number, snap = false) {
     if (pos > t + dz) t = pos - dz; else if (pos < t - dz) t = pos + dz;
     return clamp(t, v / 2, size - v / 2);
   };
-  if (snap) { cam.tx = rw / 2; cam.ty = rh / 2; }
+  if (snap) { cam.tx = rw / 2; cam.ty = rh / 2; bumpLayout(); }
   cam.tx = axis(p.x, cam.tx, rw, view.W, view.W / 2 - CAM.marginX);
   cam.ty = axis(p.y, cam.ty, rh, VIEW_H, VIEW_H / 2 - CAM.margin);
   const k = snap ? 1 : Math.min(1, dt * CAM.ease);
@@ -169,8 +204,12 @@ function placePlayer(via?: Dir4) {
     G.p.y = d.y + INWARD[from][1] * 22;
     G.p.dir = snap8(INWARD[from][0], INWARD[from][1]);
   } else {
-    G.p.x = rw / 2; G.p.y = rh / 2 + 28; G.p.dir = 2;
+    // 開局：站在聖棺附近的空地
+    const c = cpos();
+    const s = freeSpot(cur(), (x, y) => Math.hypot(x - c.x, y - c.y) < 44 && Math.hypot(x - c.x, y - c.y) > 20, 0);
+    G.p.x = s.x; G.p.y = s.y; G.p.dir = 2;
   }
+  void rw; void rh;
   updateCam(0, true);
 }
 
@@ -294,13 +333,9 @@ function spawnWave(w: Wave) {
 
 function genLoot(room: Room) {
   const { rw, rh } = roomPx(room);
+  const c = coffinPx(room);
   const put = (t: Item['t']) => {
-    let x = 0, y = 0;
-    for (let i = 0; i < 30; i++) {
-      x = TILE + 10 + Math.random() * (rw - TILE * 2 - 20);
-      y = TILE + 10 + Math.random() * (rh - TILE * 2 - 20);
-      if (Math.hypot(x - rw / 2, y - rh / 2) > 26) break;
-    }
+    const { x, y } = freeSpot(room, (x, y) => Math.hypot(x - c.x, y - c.y) > 26, 6);
     room.items.push({ t, x, y });
   };
   const cost = SIZES[room.size].cost;
@@ -355,31 +390,63 @@ function preciseFx(col: string) {
   sfx.precise();
 }
 
+/** 敵人 e 這一下出手會不會打到 (x, y) 半徑 r 的東西。近戰看攻擊框，遠程看射線 */
+function strikeHits(e: Enemy, x: number, y: number, r: number): boolean {
+  const d = EDEF[e.t];
+  const ux = DX[e.dir], uy = DY[e.dir];
+  const rx = x - e.x, ry = y - e.y;
+  const along = rx * ux + ry * uy, perp = Math.abs(rx * uy - ry * ux);
+  if (d.shot > 0) return along > 0 && along <= PROJ_SPEED * d.shot + r && perp <= 5 + r;
+  return along > -r && along <= d.reach + r && perp <= d.wid / 2 + r;
+}
+
+/** 敵人預告的最後一小段：這時候按 B 就是精準 */
+export const inWindow = (e: Enemy) => e.st === 'windup' && e.tm <= PRECISE.window;
+/** 快打到玩家的子彈：這時候按 B 也是精準 */
+export const projNear = (b: Proj) => {
+  const dx = G.p.x - b.x, dy = G.p.y - b.y, d = Math.hypot(dx, dy);
+  return d < PRECISE.projDist && dx * b.vx + dy * b.vy > 0;
+};
+
+/** 現在按 B 算不算精準：有敵人的預告走到最後一小段而且會打到玩家，或有子彈快打到 */
+function threatNow(): boolean {
+  const p = G.p;
+  let hit = false;
+  for (const e of G.enemies) if (inWindow(e) && strikeHits(e, p.x, p.y, PLAYER.radius + 2)) hit = true;
+  // 用精準 B 接下的子彈直接消失
+  const before = G.projs.length;
+  G.projs = G.projs.filter(b => !projNear(b));
+  return hit || G.projs.length < before;
+}
+
 /**
  * 三種 B 鍵。每一種掛三個鉤子：
- *   press  按下 B 的瞬間
- *   onHit  玩家被打到時先問它：'pass' 攻擊穿過去（沒打到）、'block' 被擋下（攻擊消失）、null 照常受傷
+ *   press    按下 B 的瞬間。回傳有沒有真的發動（冷卻中就是 false）
+ *   precise  在精準時機按下時的獎勵（三種角色共用同一個判定：敵人預告的最後一小段）
+ *   onHit    玩家被打到時先問它：'pass' 攻擊穿過去、'block' 被擋下（攻擊消失）、null 照常受傷
  * 持續中的行為（移動、結束）在 updatePlayer 的狀態機裡。
  */
-const B_KITS: Record<BKind, { press(): void; onHit(dmg: number, fx: number, fy: number): 'pass' | 'block' | null }> = {
+const B_KITS: Record<BKind, {
+  press(): boolean; precise(): void; onHit(dmg: number, fx: number, fy: number): 'pass' | 'block' | null;
+}> = {
   dash: {
     press() {
       const p = G.p;
-      if (p.dashCd > 0 || p.st === 'dash') return;
+      if (p.dashCd > 0 || p.st === 'dash') return false;
       p.st = 'dash'; p.t = 0; p.step = 0; p.precise = false;
       p.ddir = input.dir >= 0 ? input.dir : p.dir;
       p.dir = p.ddir;
       sfx.dash();
+      return true;
+    },
+    precise() {
+      // 精準衝刺 → 子彈時間
+      G.bullet = Math.max(0.6, PLAYER.bulletTime + G.mods.bullet);
+      preciseFx('#9fe8ff');
     },
     onHit() {
       const p = G.p;
       if (p.st !== 'dash') return null;
-      // 用衝刺的無敵閃過攻擊 = 精準 B → 子彈時間
-      if (!p.precise) {
-        p.precise = true;
-        G.bullet = Math.max(0.6, PLAYER.bulletTime + G.mods.bullet);
-        preciseFx('#9fe8ff');
-      }
       p.inv = Math.max(p.inv, 0.3);
       return 'pass';
     },
@@ -387,10 +454,29 @@ const B_KITS: Record<BKind, { press(): void; onHit(dmg: number, fx: number, fy: 
   guard: {
     press() {
       const p = G.p;
-      if (p.st === 'stagger' || p.st === 'guard') return;
+      if (p.st === 'stagger' || p.st === 'guard') return false;
       p.st = 'guard'; p.t = 0; p.step = 0; p.bAt = G.now;
       if (input.dir >= 0) p.dir = input.dir;
       sfx.cue();
+      return true;
+    },
+    precise() {
+      // 精準防禦 → 一閃：對正面的敵人高傷害反擊
+      const p = G.p, c = BCFG.guard;
+      preciseFx('#ffe08a');
+      // 面向正要打過來的那個敵人
+      let near: Enemy | null = null, nd = 1e9;
+      for (const e of G.enemies) if (inWindow(e)) { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < nd) { nd = d; near = e; } }
+      if (near) p.dir = snap8(near.x - p.x, near.y - p.y);
+      const ux = DX[p.dir], uy = DY[p.dir];
+      for (const e of G.enemies) {
+        const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
+        if (d > c.counterReach + EDEF[e.t].r) continue;
+        if (d > 8 && (dx * ux + dy * uy) / d < 0.2) continue;
+        damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8);
+      }
+      addFx('slash', p.x + ux * 18, p.y + uy * 18, 0.18, 22, '#fff3c4', p.dir);
+      sfx.heavy();
     },
     onHit(dmg, fx, fy) {
       const p = G.p, c = BCFG.guard;
@@ -399,20 +485,7 @@ const B_KITS: Record<BKind, { press(): void; onHit(dmg: number, fx: number, fy: 
       const from = snap8(fx - p.x, fy - p.y);
       const diff = Math.min((from - p.dir + 8) % 8, (p.dir - from + 8) % 8);
       if (diff > 1) return null;
-      if (G.now - p.bAt <= c.precise) {
-        // 剛舉盾就擋到 = 精準 B → 一閃：對正面的敵人高傷害反擊
-        preciseFx('#ffe08a');
-        const ux = DX[p.dir], uy = DY[p.dir];
-        for (const e of G.enemies) {
-          const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
-          if (d > c.counterReach + EDEF[e.t].r) continue;
-          if (d > 8 && (dx * ux + dy * uy) / d < 0.2) continue;
-          damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8);
-        }
-        addFx('slash', p.x + ux * 18, p.y + uy * 18, 0.18, 22, '#fff3c4', p.dir);
-        p.inv = Math.max(p.inv, 0.4); p.st = 'idle'; p.endAt = -9;
-        sfx.heavy();
-      } else if (dmg >= 2) {
+      if (dmg >= 2) {
         // 重擊擋得住，但會被震開，露出破綻
         p.st = 'stagger'; p.stagT = c.breakStun;
         const kd = snap8(p.x - fx, p.y - fy);
@@ -430,24 +503,26 @@ const B_KITS: Record<BKind, { press(): void; onHit(dmg: number, fx: number, fy: 
   ghost: {
     press() {
       const p = G.p;
-      if (p.dashCd > 0 || p.st === 'ghost' || p.st === 'stagger') return;
+      if (p.dashCd > 0 || p.st === 'ghost' || p.st === 'stagger') return false;
       p.st = 'ghost'; p.t = 0; p.step = 0; p.precise = false;
       sfx.dash();
+      return true;
+    },
+    precise() {
+      // 精準無敵 → 代幣 +1，集滿直接進入強化型態
+      const p = G.p, c = BCFG.ghost, run = G.run!;
+      preciseFx('#e0a0ff');
+      run.tokens++;
+      if (run.tokens >= c.tokens) {
+        run.tokens = 0; p.emp = c.empTime; p.inv = Math.max(p.inv, c.empInv);
+        addFx('ring', p.x, p.y, 0.5, 60, '#e0a0ff');
+        banner('強化型態', 1.2); sfx.miracle();
+      }
     },
     onHit() {
-      const p = G.p, c = BCFG.ghost, run = G.run!;
+      const p = G.p;
       if (p.st !== 'ghost') return null;
-      // 無敵中被打到 = 精準 B → 代幣 +1，集滿直接進入強化型態
-      if (!p.precise) {
-        p.precise = true;
-        preciseFx('#e0a0ff');
-        run.tokens++;
-        if (run.tokens >= c.tokens) {
-          run.tokens = 0; p.emp = c.empTime; p.inv = Math.max(p.inv, c.empInv);
-          addFx('ring', p.x, p.y, 0.5, 60, '#e0a0ff');
-          banner('強化型態', 1.2); sfx.miracle();
-        }
-      }
+      p.precise = true; // 有擋到東西就不算按空
       p.inv = Math.max(p.inv, 0.3);
       return 'pass';
     },
@@ -496,7 +571,9 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
     const r = Math.random();
     const t: Item['t'] | null = r < DROP.heart ? 'heart' : r < DROP.heart + DROP.flame ? 'flame'
       : r < DROP.heart + DROP.flame + DROP.candle ? 'candle' : null;
-    if (t) cur().items.push({ t, x: clamp(e.x, TILE + 6, rw - TILE - 6), y: clamp(e.y, TILE + 6, rh - TILE - 6) });
+    // 死在坑上方（會飛的敵人）就不掉東西，不然撿不到
+    if (t && tileAt(cur(), Math.floor(e.x / TILE), Math.floor(e.y / TILE)) === T_FLOOR)
+      cur().items.push({ t, x: clamp(e.x, TILE + 6, rw - TILE - 6), y: clamp(e.y, TILE + 6, rh - TILE - 6) });
   }
   return true;
 }
@@ -539,6 +616,13 @@ function applySwing(step: number) {
       + (empowered() ? BCFG.ghost.empDmg : 0);
     if (damageEnemy(e, dmg, dx / d, dy / d, sw.kb)) hits++;
   }
+  // 可破壞物也會被揮到
+  const reach = sw.reach * G.mods.reach;
+  breakIn(p.x - reach, p.y - reach, p.x + reach, p.y + reach, (x, y) => {
+    const dx = x - p.x, dy = y - p.y, d = Math.hypot(dx, dy) || 1;
+    if (d > reach + 4) return false;
+    return sw.arc >= 6 || d <= 8 || Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) <= sw.arc / 2;
+  });
   if (hits) { G.hitstop = step >= 3 ? 0.07 : 0.04; G.shake = Math.max(G.shake, step >= 3 ? 0.12 : 0.05); sfx.hit(); }
 }
 
@@ -558,7 +642,12 @@ function updatePlayer(dt: number) {
     castMiracle();
     return;
   }
-  if (input.bP) B_KITS[sd.b].press();
+  if (input.bP && B_KITS[sd.b].press() && combat && threatNow()) {
+    // 在敵人預告的最後一小段按下 B = 精準。這一下一定躲得掉
+    p.precise = true;
+    p.inv = Math.max(p.inv, PRECISE.window + 0.2);
+    B_KITS[sd.b].precise();
+  }
   if (combat && input.aP) p.buf = COMBO.buffer;
 
   let mx = 0, my = 0;
@@ -616,9 +705,8 @@ function updatePlayer(dt: number) {
   p.x += mx * dt; p.y += my * dt;
   const { rw, rh } = dims();
   const r = PLAYER.radius;
-  p.x = clamp(p.x, TILE + r, rw - TILE - r);
-  p.y = clamp(p.y, TILE + r, rh - TILE - r);
-  pushOut(p, rw / 2, rh / 2, r);
+  solve(p, r);
+  void rw; void rh;
 }
 
 /** 聖棺的碰撞是長方形（半寬 7、半高 11）。用長方形，貼著它滑動時才會是直的 */
@@ -640,19 +728,18 @@ function strike(e: Enemy) {
   const { rw, rh } = dims();
   const dmg = d.dmg + Math.floor(cur().row / 5);
   const ux = DX[e.dir], uy = DY[e.dir];
-  if (e.t === 'spitter') {
-    G.projs.push({ x: e.x + ux * 6, y: e.y + uy * 6, vx: ux * PROJ_SPEED, vy: uy * PROJ_SPEED, dmg });
+  if (d.shot > 0) {
+    G.projs.push({ x: e.x + ux * 6, y: e.y + uy * 6, vx: ux * PROJ_SPEED, vy: uy * PROJ_SPEED, dmg, life: d.shot });
     return;
   }
-  const inBox = (tx: number, ty: number, tr: number) => {
-    const rx = tx - e.x, ry = ty - e.y;
-    const along = rx * ux + ry * uy;
-    const perp = Math.abs(rx * uy - ry * ux);
-    return along > -tr && along <= d.reach + tr && perp <= d.wid / 2 + tr;
-  };
+  const inBox = (tx: number, ty: number, tr: number) => strikeHits(e, tx, ty, tr);
   addFx('slash', e.x + ux * d.reach / 2, e.y + uy * d.reach / 2, 0.12, d.reach / 2, '#ffd0c0', e.dir);
   if (inBox(G.p.x, G.p.y, PLAYER.radius)) hurtPlayer(dmg, e.x, e.y);
-  if (G.screen === 'play' && inBox(rw / 2, rh / 2, COFFIN_R)) hurtCoffin(dmg);
+  const c = cpos();
+  if (G.screen === 'play' && inBox(c.x, c.y, COFFIN_R)) hurtCoffin(dmg);
+  // 敵人的攻擊也會打壞掩體
+  breakIn(e.x - d.reach - 8, e.y - d.reach - 8, e.x + d.reach + 8, e.y + d.reach + 8, (x, y) => inBox(x, y, 6));
+  void rw; void rh;
 }
 
 /**
@@ -672,22 +759,32 @@ function step8(e: Enemy, dx: number, dy: number, spd: number, dt: number) {
   e.md = d;
   const step = Math.min(spd * dt, m);
   // 前面被聖棺擋住就改走相鄰的方向繞過去（先試偏向目標的那一側），仍然只走八方向
-  const { rw, rh } = dims();
+  const c = cpos();
   const r = EDEF[e.t].r;
   const side = Math.atan2(Math.sin(ang - d * Math.PI / 4), Math.cos(ang - d * Math.PI / 4)) >= 0 ? 1 : -1;
   for (const o of [0, side, -side, 2 * side, -2 * side]) {
     const dd = (d + o + 8) % 8;
     const nx = e.x + DX[dd] * step, ny = e.y + DY[dd] * step;
-    if (o !== 0 && inCoffin(nx, ny, r, rw / 2, rh / 2)) continue;
-    if (o === 0 && inCoffin(nx, ny, r, rw / 2, rh / 2)) continue;
+    if (inCoffin(nx, ny, r, c.x, c.y)) continue;
     e.x = nx; e.y = ny;
     return;
   }
 }
 
+/**
+ * 朝目標前進。中間沒有障礙就直接走；被擋住就照尋路的結果，先走到下一格。
+ * 兩種情況都只走八方向。
+ */
+function moveToward(e: Enemy, tx: number, ty: number, spd: number, dt: number) {
+  const d = EDEF[e.t], room = cur();
+  if (clearLine(room, e.x, e.y, tx, ty, d.r - 1, d.fly)) { step8(e, tx - e.x, ty - e.y, spd, dt); return; }
+  const n = nextStep(room, e.x, e.y, tx, ty, d.fly);
+  step8(e, n.x - e.x, n.y - e.y, spd, dt);
+}
+
 function updateEnemies(dt: number) {
-  const { rw, rh } = dims();
-  const cx = rw / 2, cy = rh / 2;
+  const { x: cx, y: cy } = cpos();
+  const room = cur();
   const p = G.p;
   const anyActive = G.enemies.some(e => e.st !== 'hold');
   for (const e of G.enemies) {
@@ -698,11 +795,8 @@ function updateEnemies(dt: number) {
       // 場上已經沒有敵人時，下一批會提早來，不讓玩家乾等
       e.tm -= dt * (anyActive ? 1 : 4);
       if (e.tm <= 0) {
-        for (let i = 0; i < 30; i++) {
-          e.x = TILE + 8 + Math.random() * (rw - TILE * 2 - 16);
-          e.y = TILE + 8 + Math.random() * (rh - TILE * 2 - 16);
-          if (Math.hypot(e.x - cx, e.y - cy) > 40 && Math.hypot(e.x - p.x, e.y - p.y) > 44) break;
-        }
+        const sp = freeSpot(room, (x, y) => Math.hypot(x - cx, y - cy) > 40 && Math.hypot(x - p.x, y - p.y) > 44);
+        e.x = sp.x; e.y = sp.y;
         e.st = 'spawn'; e.tm = WAVE.tpWarn; sfx.warn();
       }
       continue;
@@ -737,20 +831,21 @@ function updateEnemies(dt: number) {
       const onPlayer = e.thP >= e.thC; // 仇恨高的那邊就是目標
       const tx = onPlayer ? p.x : cx, ty = onPlayer ? p.y : cy, tr = onPlayer ? PLAYER.radius : COFFIN_R;
       const dx = tx - e.x, dy = ty - e.y, dist = Math.hypot(dx, dy) || 1;
-      if (e.t === 'spitter') {
+      if (d.shot > 0) {
         const ang = Math.atan2(dy, dx);
         const sn = snap8(dx, dy);
         const err = Math.atan2(Math.sin(ang - sn * Math.PI / 4), Math.cos(ang - sn * Math.PI / 4));
+        const los = clearLine(room, e.x, e.y, tx, ty, 0, true, true); // 子彈打不打得到
         // 太近就後退；但被逼到牆邊退不了太久（cd 很負）就照樣出手
-        if (dist < 36 && e.cd > -2.5) step8(e, -dx, -dy, spd, dt);
-        else if (dist > 100) step8(e, dx, dy, spd, dt);
+        if (d.near > 0 && dist < d.near && e.cd > -2.5) step8(e, -dx, -dy, spd, dt);
+        else if (dist > d.far || !los) moveToward(e, tx, ty, spd, dt);
         else if (Math.abs(err) > 0.12 && e.cd > -2.5) {
           // 只能朝八方向射：走到「和目標對齊在八方向線上」的那個位置
           step8(e, tx - DX[sn] * dist - e.x, ty - DY[sn] * dist - e.y, spd, dt);
         } else if (e.cd <= 0) { e.dir = sn; e.st = 'windup'; e.tm = d.wind; }
-      } else if (dist <= d.reach * 0.75 + tr) {
+      } else if (dist <= d.reach * 0.75 + tr && clearLine(room, e.x, e.y, tx, ty, 0, true, true)) {
         e.dir = snap8(dx, dy); e.st = 'windup'; e.tm = d.wind;
-      } else step8(e, dx, dy, spd, dt);
+      } else moveToward(e, tx, ty, spd, dt);
     }
   }
 
@@ -769,21 +864,21 @@ function updateEnemies(dt: number) {
       }
     }
     if (a.st !== 'enter') {
-      const r = EDEF[a.t].r;
-      a.x = clamp(a.x, TILE + r, rw - TILE - r);
-      a.y = clamp(a.y, TILE + r, rh - TILE - r);
-      pushOut(a, cx, cy, r);
+      solve(a, EDEF[a.t].r, EDEF[a.t].fly);
     }
   }
   G.enemies = live;
 }
 
 function updateProjs(dt: number) {
-  const { rw, rh } = dims();
+  const room = cur(), c = cpos();
   G.projs = G.projs.filter(b => {
-    b.x += b.vx * dt; b.y += b.vy * dt;
-    if (b.x < TILE || b.y < TILE || b.x > rw - TILE || b.y > rh - TILE) return false;
-    if (Math.hypot(b.x - rw / 2, b.y - rh / 2) < COFFIN_R + 1) { hurtCoffin(b.dmg); return false; }
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    if (b.life <= 0) { addFx('spark', b.x, b.y, 0.15, 5, '#9cff8a'); return false; }
+    // 牆和可破壞物擋子彈（可破壞物會被打壞）；坑不擋
+    const tx = Math.floor(b.x / TILE), ty = Math.floor(b.y / TILE);
+    if (blocksShot(tileAt(room, tx, ty))) { breakTile(tx, ty); return false; }
+    if (Math.hypot(b.x - c.x, b.y - c.y) < COFFIN_R + 1) { hurtCoffin(b.dmg); return false; }
     if (Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) return !hurtPlayer(b.dmg, b.x, b.y);
     return true;
   });
@@ -794,8 +889,8 @@ function updateProjs(dt: number) {
 function updateFlow(dt: number) {
   // 慈愛聖棺：戰鬥中站在光環裡緩慢回復愛心
   if (G.phase === 'combat' && coffin().aura === 'mend') {
-    const { rw, rh } = dims(), p = G.p, run = G.run!;
-    if (Math.hypot(p.x - rw / 2, p.y - rh / 2) < auraR() && run.hp < PLAYER_HP) {
+    const c = cpos(), p = G.p, run = G.run!;
+    if (Math.hypot(p.x - c.x, p.y - c.y) < auraR() && run.hp < PLAYER_HP) {
       p.mendT += dt;
       if (p.mendT >= AURA.mendEvery) { p.mendT = 0; run.hp++; addFx('ring', p.x, p.y, 0.4, 14, '#8ae0a0'); sfx.pickup(); }
     }
@@ -931,6 +1026,9 @@ function discardSelected() {
     t: 'relic', id: h.id, washed: h.washed,
     x: clamp(G.p.x, TILE + 10, rw - TILE - 10), y: clamp(G.p.y + 12, TILE + 10, rh - TILE - 10),
   });
+  // 腳下那一格如果是障礙物，就放在玩家站的位置
+  const dropped = room.items[room.items.length - 1];
+  if (blocked(room, dropped.x, dropped.y, 3)) { dropped.x = G.p.x; dropped.y = G.p.y; }
   m.confirm = false; m.sel = clamp(m.sel, 0, Math.max(0, run.relics.length - 1));
   recalc(); saveRun(run); sfx.door();
 }

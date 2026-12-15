@@ -75,21 +75,30 @@ export const COMBO = {
   chargeFull: 0.45,
 };
 
+/** 精準 B：敵人預告的最後 window 秒內按下就算；子彈則是飛到 projDist 像素內 */
+export const PRECISE = { window: 0.26, projDist: 22 };
+
 export const MIRACLE_NEED = 3; // 幾次精準 B 充滿 [佔位]
 export const AURA_R = 40;
 export const AURA_SLOW = 0.7;
 
-export type EType = 'grunt' | 'defiler' | 'spitter';
+export type EType = 'grunt' | 'defiler' | 'spitter' | 'bat';
 export const EDEF: Record<EType, {
   hp: number; spd: number; r: number; wind: number; rec: number; reach: number; wid: number;
   dmg: number; thP: number; thC: number; col: string; minDepth: number; weight: number; armor: boolean;
+  fly: boolean;  // 會飛：坑擋不住
+  near: number;  // 遠程：目標比這個近就後退（0 = 不後退）
+  far: number;   // 遠程：目標比這個遠就靠近
+  shot: number;  // 遠程：子彈飛幾秒後消失（0 = 近戰）
 }> = {
   // 偏好玩家的近戰
-  grunt: { hp: 5, spd: 24, r: 6, wind: 0.95, rec: 1.0, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false },
+  grunt: { hp: 5, spd: 24, r: 6, wind: 0.95, rec: 1.0, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false, fly: false, near: 0, far: 0, shot: 0 },
   // 偏好聖棺的重型
-  defiler: { hp: 8, spd: 15, r: 8, wind: 1.4, rec: 1.45, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true },
+  defiler: { hp: 8, spd: 15, r: 8, wind: 1.4, rec: 1.45, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true, fly: false, near: 0, far: 0, shot: 0 },
   // 遠程，偏好玩家
-  spitter: { hp: 4, spd: 19, r: 5, wind: 1.15, rec: 1.8, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
+  spitter: { hp: 4, spd: 19, r: 5, wind: 1.15, rec: 1.8, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false, fly: false, near: 36, far: 100, shot: 9 },
+  // 蝙蝠：會飛越坑，射程短，要貼近才出手；血少
+  bat: { hp: 3, spd: 27, r: 5, wind: 0.8, rec: 1.3, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 4, col: '#7a6cc0', minDepth: 2, weight: 2, armor: false, fly: true, near: 0, far: 50, shot: 1.15 },
 };
 
 /** 遠程敵人的子彈速度（像素／秒） */
@@ -109,4 +118,4 @@ export const WAVE = {
   tpWarn: 1.0,    // 傳送前地上的預告時間
 };
 
-export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08, relic: 0.4 /* 每間打完掉聖物的機率 */ };
+export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };

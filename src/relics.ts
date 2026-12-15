@@ -117,7 +117,7 @@ export const saintDef = (id: string) => SAINTS.find(x => x.id === id) ?? SAINTS[
 
 /** B 鍵的數值 [佔位] */
 export const BCFG = {
-  guard: { move: 0.35, precise: 0.2, counterDmg: 4, counterReach: 40, breakStun: 0.6 },
+  guard: { move: 0.35, counterDmg: 4, counterReach: 40, breakStun: 0.6 },
   ghost: { time: 0.3, cd: 1.0, whiff: 0.3, tokens: 3, empTime: 7, empInv: 1.0, empMove: 1.25, empAtk: 1.35, empDmg: 1 },
 };
 
