@@ -12,7 +12,7 @@
 //   F  聖泉的位置（底下是地板）。沒畫就自動放在離右上角最近、走得到的地板
 //
 // 模板只畫牆內的範圍，寬高是房間格數各減 2。進房間前會隨機左右、上下鏡射，
-// 然後把四個門口強制清成地板。
+// 然後把能用的門口強制清成地板（哪些門能用見 templateDoors）。
 
 import { TILE, SIZES, SizeK, type RTag } from './config';
 import type { Room, Dir4 } from './map';
@@ -383,6 +383,27 @@ export function placeFixtures(room: Room) {
 /** 格子（含牆座標）中心的像素位置 */
 export const tileCenter = (t: [number, number]) => ({ x: t[0] * TILE + TILE / 2, y: t[1] * TILE + TILE / 2 });
 
+/**
+ * 這份模板哪幾邊的門能用。一邊的門不能用的情況有兩種：
+ *   1. 門口內側 2×2 格全部畫成虛空（設計者明講這邊沒有門）
+ *   2. 就算把門口清成地板，也走不到聖棺
+ * 能用的門口會被清成地板；不能用的維持原樣，地圖也不會把這份模板配給那一邊有門的房間。
+ */
+export function templateDoors(rows: string[]): Dir4[] {
+  const ih = rows.length, iw = rows[0].length;
+  const cells = doorCells(iw, ih);
+  const dirs = (Object.keys(cells) as Dir4[]).filter(d => !cells[d].every(([x, y]) => rows[y][x] === T_VOID));
+  const g = rows.map(r => [...r]);
+  let cx = 0, cy = 0;
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+    if (g[y][x] === 'C') { cx = x; cy = y; }
+    if ('CLF'.includes(g[y][x])) g[y][x] = T_FLOOR;
+  }
+  for (const d of dirs) for (const [x, y] of cells[d]) g[y][x] = T_FLOOR;
+  const ok = reach(g.map(r => r.join('')), cx, cy);
+  return dirs.filter(d => cells[d].some(p => ok.has(p.join())));
+}
+
 /** 把一份模板（不再鏡射）套到房間上：寫進 room.grid（牆內範圍）、聖棺、燈台、聖泉的格子座標（含牆） */
 export function applyTemplate(room: Room, rows: string[]) {
   const { w, h } = SIZES[room.size];
@@ -395,7 +416,8 @@ export function applyTemplate(room: Room, rows: string[]) {
     if (ch === 'C') { cx = x; cy = y; } else if (ch === 'L') lamp = [x + 1, y + 1]; else if (ch === 'F') font = [x + 1, y + 1]; else continue;
     g[y][x] = T_FLOOR;
   }
-  for (const [x, y] of forcedClear(iw, ih)) if (g[y] && g[y][x] !== undefined) g[y][x] = T_FLOOR;
+  const cells = doorCells(iw, ih);
+  for (const d of templateDoors(rows)) for (const [x, y] of cells[d]) g[y][x] = T_FLOOR;
   room.grid = g.map(r => r.join(''));
   room.cx = cx + 1; room.cy = cy + 1;
   (room as Partial<Room>).lamp = lamp; (room as Partial<Room>).fontAt = font;
@@ -413,14 +435,23 @@ export function loadSavedTemplates(): SavedTemplate[] {
 }
 const custom = loadSavedTemplates().filter(t => t.use);
 
-/** 幫房間挑一個模板並鏡射 */
+const flipX = (rows: string[]) => rows.map(r => [...r].reverse().join(''));
+const flipY = (rows: string[]) => [...rows].reverse();
+
+/**
+ * 幫房間挑一個模板並鏡射。只挑「能用的門涵蓋這間房實際有的門」的模板和鏡射方向，
+ * 所以缺門的不規則模板（L 形、死巷）只會出現在門對得上的房間。第一個內建模板四邊都通，一定挑得到。
+ */
 export function buildLayout(room: Room, rnd: () => number, plain = false) {
   const list = [...TEMPLATES[room.size], ...custom.filter(t => t.size === room.size).map(t => t.rows)]
     .filter(t => !templateError(room.size, t));
-  let rows = (plain ? list[0] : list[Math.floor(rnd() * list.length)]).slice();
-  if (rnd() < 0.5) rows = rows.map(r => [...r].reverse().join(''));
-  if (rnd() < 0.5) rows.reverse();
-  applyTemplate(room, rows);
+  const need = Object.keys(room.doors) as Dir4[];
+  const fits = (rows: string[]) => { const open = templateDoors(rows); return need.every(d => open.includes(d)); };
+  const options = (plain ? [list[0]] : list)
+    .map(t => [t, flipX(t), flipY(t), flipY(flipX(t))].filter(fits))
+    .filter(v => v.length);
+  const variants = options.length ? options[Math.floor(rnd() * options.length)] : [list[0]];
+  applyTemplate(room, variants[Math.floor(rnd() * variants.length)]);
 }
 
 // ───────────── 查詢 ─────────────

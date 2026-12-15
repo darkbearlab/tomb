@@ -4,7 +4,7 @@
 import { SIZES, EDEF, TESTROOM_KEY, type SizeK, type EType } from './config';
 import {
   TEMPLATES, TEMPLATE_KEY, T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID,
-  forcedClear, doorCells, reach, applyTemplate, templateError, roomTags, loadSavedTemplates, type SavedTemplate,
+  doorCells, reach, applyTemplate, templateDoors, templateError, roomTags, loadSavedTemplates, type SavedTemplate,
 } from './layout';
 import { SAINTS, COFFINS } from './relics';
 import type { Room, Dir4 } from './map';
@@ -77,8 +77,10 @@ function analyse() {
   const bad = new Set<string>();
   for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) if (g[y][x] === T_FLOOR && !ok.has(`${x},${y}`)) bad.add(`${x},${y}`);
   const cells = doorCells(iw, ih);
-  const cut = (Object.keys(cells) as Dir4[]).filter(d => !cells[d].some(p => ok.has(p.join())));
-  return { g, room, bad, cut };
+  const open = templateDoors(rows());
+  const cut = (Object.keys(cells) as Dir4[]).filter(d => !open.includes(d));
+  const mouths = open.flatMap(d => cells[d]); // 會被清成地板的格子
+  return { g, room, bad, cut, open, mouths };
 }
 
 // ───────────── 畫面 ─────────────
@@ -96,9 +98,9 @@ function draw() {
   c.fillRect(cv.width / 2 - CELL, 0, CELL * 2, CELL); c.fillRect(cv.width / 2 - CELL, cv.height - CELL, CELL * 2, CELL);
   c.fillRect(0, cv.height / 2 - CELL, CELL, CELL * 2); c.fillRect(cv.width - CELL, cv.height / 2 - CELL, CELL, CELL * 2);
 
-  const { bad, room, cut } = analyse();
-  // 連不到聖棺的門：紅色
-  c.fillStyle = '#c0392b';
+  const { bad, room, cut, mouths } = analyse();
+  // 不能用的門：畫回牆的顏色，打叉
+  c.fillStyle = '#4a4658';
   for (const d of cut) {
     if (d === 'n') c.fillRect(cv.width / 2 - CELL, 0, CELL * 2, CELL);
     if (d === 's') c.fillRect(cv.width / 2 - CELL, cv.height - CELL, CELL * 2, CELL);
@@ -139,7 +141,7 @@ function draw() {
   fixture(room.fontAt, '#5ec8f0', has('F'), '泉');
   // 強制清空的格子：藍色虛線框
   c.strokeStyle = '#5ec8f0'; c.lineWidth = 1; c.setLineDash([3, 3]);
-  for (const [x, y] of forcedClear(iw, ih)) c.strokeRect((x + 1) * CELL + 1.5, (y + 1) * CELL + 1.5, CELL - 3, CELL - 3);
+  for (const [x, y] of mouths) c.strokeRect((x + 1) * CELL + 1.5, (y + 1) * CELL + 1.5, CELL - 3, CELL - 3);
   c.setLineDash([]);
   // 格線
   c.strokeStyle = 'rgba(0,0,0,0.25)';
@@ -148,20 +150,22 @@ function draw() {
 }
 
 function info() {
-  const { g, bad, cut } = analyse();
+  const { g, bad, cut, open, mouths } = analyse();
   const all = g.map(r => r.join('')).join('');
   const n = (ch: string) => all.split(ch).length - 1;
   const tags = roomTags({ size, grid: g.map(r => r.join('')) } as Room);
   const err = templateError(size, rows());
-  const lost = forcedClear(dims().iw, dims().ih).filter(([x, y]) => grid[y][x] !== T_FLOOR).length;
+  const lost = mouths.filter(([x, y]) => grid[y][x] !== T_FLOOR).length;
   $('info').innerHTML = [
     `<div>${err ? `<span class="bad">✗ ${err}</span>` : '<span class="ok">✓ 格式正確</span>'}</div>`,
-    `<div>${cut.length ? `<span class="bad">✗ ${cut.map(d => DIR_NAME[d]).join('、')}邊的門口連不到聖棺（門標成紅色）</span>` : '<span class="ok">✓ 四個門口都連得到聖棺</span>'}</div>`,
+    `<div>${!open.length ? '<span class="bad">✗ 沒有任何一邊的門能用，這張圖不會被抽到</span>'
+      : cut.length ? `<span class="warn">● 能用的門：${open.map(d => DIR_NAME[d]).join('、')}。只會配給門在這幾邊的房間（鏡射也算）</span>`
+      : '<span class="ok">✓ 四邊的門都能用</span>'}</div>`,
     `<div>${bad.size ? `<span class="bad">✗ 有 ${bad.size} 格地板從聖棺走不到（紅點）</span>` : '<span class="ok">✓ 所有地板都走得到</span>'}</div>`,
     lost ? `<div class="bad">✗ 有 ${lost} 格畫在門口（藍色虛線），進遊戲會變成地板</div>` : '',
     `<div style="margin-top:6px">地形標籤：${tags.length ? tags.map(t => `<span class="tag">${TAG_NAME[t] ?? t}</span>`).join('') : '<span class="hint">（沒有）</span>'}</div>`,
     `<div class="hint">地板 ${n(T_FLOOR)}　牆 ${n(T_WALL)}　可破壞 ${n(T_BREAK)}　坑 ${n(T_PIT)}　岩漿 ${n(T_LAVA)}　虛空 ${n(T_VOID)}　基礎預算 ${SIZES[size].budget}</div>`,
-    '<div class="hint">燈台、聖泉標「?」的是自動決定的位置。</div>',
+    '<div class="hint">燈台、聖泉標「?」的是自動決定的位置。把門口四格都畫成虛空＝這一邊沒有門。</div>',
   ].join('');
   $('sizeLabel').textContent = `${SIZE_NAME[size]}（${dims().iw}×${dims().ih}）${curId ? '' : '・尚未儲存'}${dirty ? '・已修改' : ''}`;
   $<HTMLTextAreaElement>('io').value = exportText();

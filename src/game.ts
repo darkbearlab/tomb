@@ -10,7 +10,7 @@ import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx,
 import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
-  T_FLOOR, T_BREAK, T_LAVA, type Mover, applyTemplate, templateError, tileCenter } from './layout';
+  T_FLOOR, T_BREAK, T_LAVA, type Mover, applyTemplate, templateError, tileCenter, templateDoors } from './layout';
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
@@ -257,6 +257,9 @@ export function startTest(): boolean {
   G.run = newRun(2, 1, SAINTS[G.pick.saint].id, COFFINS[G.pick.coffin].id);
   const room = cur();
   room.size = t.size; applyTemplate(room, t.rows); tagRoom(room);
+  // 模板北邊沒有門的話，把通往下一間的門改到它有的那一邊
+  const open = templateDoors(t.rows);
+  if (!open.includes('n') && open.length) { room.doors = { [open[0]]: room.doors.n }; }
   if (TEST.budget > 0) room.budget = TEST.budget;
   bumpLayout();
   G.now = 0;
