@@ -69,7 +69,8 @@ export function render(c: Ctx) {
   if (G.banner.t > 0) {
     const y = vp.y + 36;
     c.globalAlpha = Math.min(1, G.banner.t * 3);
-    rect(c, W / 2 - 46, y - 8, 92, 16, 'rgba(0,0,0,0.6)');
+    const bw = Math.max(92, G.banner.s.length * 11 + 16);
+    rect(c, W / 2 - bw / 2, y - 8, bw, 16, 'rgba(0,0,0,0.6)');
     text(c, G.banner.s, W / 2, y, 10, '#ffe9a8', 'center');
     c.globalAlpha = 1;
   }
@@ -122,6 +123,11 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     const to = G.run!.rooms[room.doors[d]!];
     rect(c, p.x - w / 2, p.y - h / 2, w, h, to.opened ? (to.lit ? '#6a5f45' : '#17151d') : '#6b4a2a');
     if (!to.opened) rect(c, p.x - 2, p.y - 2, 4, 4, '#c9a84a');
+    // 戰鬥中門是封住的：畫上鐵柵，打完才消失
+    if (G.phase !== 'prep') {
+      for (let i = -12; i <= 12; i += 6)
+        if (horiz) rect(c, p.x + i - 1, p.y - h / 2, 2, h, '#0b0a10'); else rect(c, p.x - w / 2, p.y + i - 1, w, 2, '#0b0a10');
+    }
     const warn = G.warn.find(x => x.door === d);
     if (warn) {
       // 下一波要從這扇門進來：門框發紅，越多越亮

@@ -87,8 +87,8 @@ export const EDEF: Record<EType, {
   grunt: { hp: 3, spd: 28, r: 6, wind: 0.8, rec: 0.9, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false },
   // 偏好聖棺的重型
   defiler: { hp: 5, spd: 18, r: 8, wind: 1.2, rec: 1.3, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true },
-  // 遠程，略偏好聖棺
-  spitter: { hp: 2, spd: 22, r: 5, wind: 1.0, rec: 1.6, reach: 0, wid: 0, dmg: 1, thP: 5, thC: 7, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
+  // 遠程，偏好玩家
+  spitter: { hp: 2, spd: 22, r: 5, wind: 1.0, rec: 1.6, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
 };
 
 /** 遠程敵人的子彈速度（像素／秒） */

@@ -17,6 +17,7 @@ type EState = 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stu
 export interface Enemy {
   t: EType; x: number; y: number; hp: number; st: EState; tm: number; dir: number;
   thP: number; thC: number; tx: number; ty: number; kx: number; ky: number; flash: number; cd: number;
+  md: number; // 目前的移動方向（八方向），-1 = 還沒決定
 }
 export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
@@ -144,7 +145,10 @@ export function resume() {
   placePlayer();
   G.screen = 'play';
   // 存檔點都在「打完之後」，所以讀回來直接是整備階段
-  if (cur().looted) { G.phase = 'prep'; G.waves = []; G.waveIdx = -1; } else startCombat();
+  if (cur().looted) {
+    G.phase = 'prep'; G.waves = []; G.waveIdx = -1;
+    banner('回到存檔點：上一個打完的房間', 2.5);
+  } else startCombat();
 }
 
 function enterRoom(to: number, via: Dir4) {
@@ -213,7 +217,7 @@ function mkEnemy(t: EType, x: number, y: number, st: EState, tm: number, tx = x,
   const d = EDEF[t];
   const depth = cur().row + 1;
   return {
-    t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0,
+    t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0, md: -1,
     hp: Math.round(d.hp * (1 + 0.12 * (depth - 1))),
     thP: d.thP, thC: d.thC,
   };
@@ -304,8 +308,8 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number): boolean {
   G.run!.hp -= dmg;
   p.inv = PLAYER.hurtInv;
   G.shake = 0.2; G.hitstop = 0.06;
-  const d = Math.hypot(p.x - fromX, p.y - fromY) || 1;
-  p.x += (p.x - fromX) / d * 8; p.y += (p.y - fromY) / d * 8;
+  const kd = snap8(p.x - fromX, p.y - fromY);
+  p.x += DX[kd] * 8; p.y += DY[kd] * 8;
   if (p.st !== 'idle') { p.st = 'idle'; p.step = 0; }
   sfx.hurt();
   if (G.run!.hp <= 0) gameOver('聖人倒下了');
@@ -324,7 +328,10 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
   e.hp -= dmg;
   e.flash = 0.12;
   e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
-  if (!(EDEF[e.t].armor && dmg < 2)) { e.st = 'stun'; e.tm = stun; e.kx = kx * kb; e.ky = ky * kb; }
+  if (!(EDEF[e.t].armor && dmg < 2)) {
+    const kd = snap8(kx, ky); // 擊退也只走八方向
+    e.st = 'stun'; e.tm = stun; e.kx = DX[kd] * kb; e.ky = DY[kd] * kb; e.md = -1;
+  }
   addFx('spark', e.x, e.y, 0.15, 6, '#fff');
   if (e.hp <= 0) {
     sfx.kill();
@@ -439,16 +446,19 @@ function updatePlayer(dt: number) {
   const r = PLAYER.radius;
   p.x = clamp(p.x, TILE + r, rw - TILE - r);
   p.y = clamp(p.y, TILE + r, rh - TILE - r);
-  pushOut(p, rw / 2, rh / 2, COFFIN_R + r);
+  pushOut(p, rw / 2, rh / 2, r);
 }
 
-function pushOut(o: { x: number; y: number }, cx: number, cy: number, min: number) {
-  const dx = o.x - cx, dy = o.y - cy;
-  const d = Math.hypot(dx, dy);
-  if (d < min) {
-    if (d < 0.01) { o.y = cy + min; return; }
-    o.x = cx + dx / d * min; o.y = cy + dy / d * min;
-  }
+/** 聖棺的碰撞是長方形（半寬 7、半高 11）。用長方形，貼著它滑動時才會是直的 */
+const COFFIN_HX = 7, COFFIN_HY = 11;
+const inCoffin = (x: number, y: number, r: number, cx: number, cy: number) =>
+  Math.abs(x - cx) < COFFIN_HX + r && Math.abs(y - cy) < COFFIN_HY + r;
+
+/** 把物體推出聖棺：沿著陷入比較淺的那個軸推出去 */
+function pushOut(o: { x: number; y: number }, cx: number, cy: number, r: number) {
+  const px = COFFIN_HX + r - Math.abs(o.x - cx), py = COFFIN_HY + r - Math.abs(o.y - cy);
+  if (px <= 0 || py <= 0) return;
+  if (px < py) o.x += (o.x >= cx ? 1 : -1) * px; else o.y += (o.y >= cy ? 1 : -1) * py;
 }
 
 // ───────────── 敵人 ─────────────
@@ -473,6 +483,36 @@ function strike(e: Enemy) {
   if (G.screen === 'play' && inBox(rw / 2, rh / 2, COFFIN_R)) hurtCoffin(dmg);
 }
 
+/**
+ * 敵人只能朝八方向移動。朝 (dx, dy) 的方向走一步；換方向有遲滯，
+ * 避免在兩個方向的交界來回抖動。
+ */
+function step8(e: Enemy, dx: number, dy: number, spd: number, dt: number) {
+  const m = Math.hypot(dx, dy);
+  if (m < 0.5) return;
+  const ang = Math.atan2(dy, dx);
+  let d = snap8(dx, dy);
+  if (e.md >= 0 && d !== e.md) {
+    const c = e.md * Math.PI / 4;
+    const diff = Math.atan2(Math.sin(ang - c), Math.cos(ang - c));
+    if (Math.abs(diff) < Math.PI / 8 + 0.2) d = e.md;
+  }
+  e.md = d;
+  const step = Math.min(spd * dt, m);
+  // 前面被聖棺擋住就改走相鄰的方向繞過去（先試偏向目標的那一側），仍然只走八方向
+  const { rw, rh } = dims();
+  const r = EDEF[e.t].r;
+  const side = Math.atan2(Math.sin(ang - d * Math.PI / 4), Math.cos(ang - d * Math.PI / 4)) >= 0 ? 1 : -1;
+  for (const o of [0, side, -side, 2 * side, -2 * side]) {
+    const dd = (d + o + 8) % 8;
+    const nx = e.x + DX[dd] * step, ny = e.y + DY[dd] * step;
+    if (o !== 0 && inCoffin(nx, ny, r, rw / 2, rh / 2)) continue;
+    if (o === 0 && inCoffin(nx, ny, r, rw / 2, rh / 2)) continue;
+    e.x = nx; e.y = ny;
+    return;
+  }
+}
+
 function updateEnemies(dt: number) {
   const { rw, rh } = dims();
   const cx = rw / 2, cy = rh / 2;
@@ -487,7 +527,7 @@ function updateEnemies(dt: number) {
     if (e.st === 'enter') {
       const dx = e.tx - e.x, dy = e.ty - e.y, dist = Math.hypot(dx, dy);
       if (dist < 3) e.st = 'chase';
-      else { e.x += dx / dist * spd * 1.4 * dt; e.y += dy / dist * spd * 1.4 * dt; }
+      else step8(e, dx, dy, spd * 1.4, dt);
       continue;
     }
     if (e.st === 'stun') {
@@ -509,16 +549,15 @@ function updateEnemies(dt: number) {
         const sn = snap8(dx, dy);
         const err = Math.atan2(Math.sin(ang - sn * Math.PI / 4), Math.cos(ang - sn * Math.PI / 4));
         // 太近就後退；但被逼到牆邊退不了太久（cd 很負）就照樣出手
-        if (dist < 36 && e.cd > -2.5) { e.x -= dx / dist * spd * dt; e.y -= dy / dist * spd * dt; }
-        else if (dist > 100) { e.x += dx / dist * spd * dt; e.y += dy / dist * spd * dt; }
+        if (dist < 36 && e.cd > -2.5) step8(e, -dx, -dy, spd, dt);
+        else if (dist > 100) step8(e, dx, dy, spd, dt);
         else if (Math.abs(err) > 0.12 && e.cd > -2.5) {
-          // 只能朝八方向射，所以繞著目標橫移到對得上的角度
-          const sgn = err > 0 ? -1 : 1;
-          e.x += Math.sin(ang) * sgn * spd * dt; e.y -= Math.cos(ang) * sgn * spd * dt;
+          // 只能朝八方向射：走到「和目標對齊在八方向線上」的那個位置
+          step8(e, tx - DX[sn] * dist - e.x, ty - DY[sn] * dist - e.y, spd, dt);
         } else if (e.cd <= 0) { e.dir = sn; e.st = 'windup'; e.tm = d.wind; }
       } else if (dist <= d.reach * 0.75 + tr) {
         e.dir = snap8(dx, dy); e.st = 'windup'; e.tm = d.wind;
-      } else { e.x += dx / dist * spd * dt; e.y += dy / dist * spd * dt; }
+      } else step8(e, dx, dy, spd, dt);
     }
   }
 
@@ -540,7 +579,7 @@ function updateEnemies(dt: number) {
       const r = EDEF[a.t].r;
       a.x = clamp(a.x, TILE + r, rw - TILE - r);
       a.y = clamp(a.y, TILE + r, rh - TILE - r);
-      pushOut(a, cx, cy, COFFIN_R + r);
+      pushOut(a, cx, cy, r);
     }
   }
   G.enemies = live;
