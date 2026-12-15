@@ -11,6 +11,7 @@ export const input = {
   downP: false, downX: 0, downY: 0, // 任何一次觸碰的位置（選單用）
   leftP: false, rightP: false, // 鍵盤左右（選單用）
   aAt: 0, bAt: 0, // 按下的時間（秒），用來判斷 A+B 同按
+  aGap: 9, // 這次按 A 距離上一次按 A 隔了幾秒；很短代表正在連打
 };
 
 export function layout() {
@@ -52,7 +53,10 @@ const keys = new Set<string>();
 let touchDir = -1;
 
 function setA(v: boolean) {
-  if (v && !input.a) { input.aP = true; input.aAt = performance.now() / 1000; }
+  if (v && !input.a) {
+    const t = performance.now() / 1000;
+    input.aGap = t - input.aAt; input.aP = true; input.aAt = t;
+  }
   if (!v && input.a) input.aR = true;
   input.a = v;
 }

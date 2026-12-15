@@ -100,7 +100,7 @@ export function render(c: Ctx) {
     text(c, `${Math.round(settings.btn * 100)}%`, W / 2, b.y, 14, '#ffe9a8', 'center');
     drawControls(c); // 疊在最上面，調整時直接看得到大小
   }
-  else if (G.screen === 'map') drawMap(c);
+  else if (G.screen === 'map') { drawMap(c); drawControls(c); } // 按鈕疊在上面，確認時看得到 A／B
   else if (G.screen === 'over') overlay(c, G.overWhy, [`抵達深度 ${cur().row + 1} / ${G.run.depth}`, '', 'A：回到標題']);
   else if (G.screen === 'win') overlay(c, '棺中的聖人復活了', [`深度 ${G.run.depth} 淨空`, '', 'A：回到標題'], '#ffe9a8');
 }
@@ -335,7 +335,8 @@ function drawMap(c: Ctx) {
   const run = G.run!;
   const { W, H, safeT } = view;
   rect(c, 0, 0, W, H, 'rgba(0,0,0,0.88)');
-  text(c, '地圖', W / 2, safeT + 14, 13, '#ffe9a8', 'center');
+  const pick = G.mapPick;
+  text(c, pick ? '要前往這個房間嗎？' : '地圖', W / 2, safeT + 14, 13, '#ffe9a8', 'center');
   text(c, `褻瀆 ${desecration(run).toFixed(1)}　蠟燭 ${run.candles}`, W / 2, safeT + 30, 9, '#cfc9ba', 'center');
 
   const top = safeT + 44;
@@ -373,11 +374,23 @@ function drawMap(c: Ctx) {
       c.strokeStyle = '#fff'; c.lineWidth = 1;
       c.strokeRect(Math.round(p.x - bw / 2) - 1.5, Math.round(p.y - bh / 2) - 1.5, bw + 3, bh + 3);
     }
+    if (pick && r.id === pick.to && Math.floor(performance.now() / 250) % 2 === 0) {
+      // 即將進入的房間：閃爍的金框
+      c.strokeStyle = '#ffcf5a'; c.lineWidth = 2;
+      c.strokeRect(Math.round(p.x - bw / 2) - 2, Math.round(p.y - bh / 2) - 2, bw + 4, bh + 4);
+    }
   }
   const ly = top + run.depth * gh + 12;
   rect(c, W / 2 - 86, ly - 3, 8, 6, '#c9a84a'); text(c, '已點亮', W / 2 - 74, ly, 8, '#cfc9ba');
   rect(c, W / 2 - 30, ly - 3, 8, 6, '#4a4658'); text(c, '未點亮', W / 2 - 18, ly, 8, '#cfc9ba');
   text(c, '白框＝目前位置', W / 2 + 28, ly, 8, '#cfc9ba');
-  text(c, '未點亮的房間會在每場戰鬥派出援軍', W / 2, ly + 14, 8, '#8f897a', 'center');
-  text(c, '按任一鍵關閉', W / 2, ly + 28, 8, '#8f897a', 'center');
+  if (pick) {
+    const to = run.rooms[pick.to];
+    const state = to.opened ? (to.lit ? '已點亮' : '打過、未點亮') : '還沒去過';
+    text(c, `金框＝要去的房間：深度 ${to.row + 1}・${state}`, W / 2, ly + 14, 9, '#ffe9a8', 'center');
+    text(c, 'A：確認出發　　B：取消', W / 2, ly + 30, 11, '#fff', 'center');
+  } else {
+    text(c, '未點亮的房間會在每場戰鬥派出援軍', W / 2, ly + 14, 8, '#8f897a', 'center');
+    text(c, '按任一鍵關閉', W / 2, ly + 28, 8, '#8f897a', 'center');
+  }
 }

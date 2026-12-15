@@ -49,6 +49,9 @@ export const G = {
   prompt: '',
   trans: null as null | { t: number; to: number; via: Dir4; done: boolean },
   overWhy: '', endT: 0,
+  prepAt: -9, // 進入整備階段的時間；剛打完的瞬間不接受互動，避免連打 A 誤觸
+  mapPick: null as null | { to: number; via: Dir4 }, // 出門確認：地圖上標出要去的房間
+  mapT: 0,
   hasSave: loadRun() !== null,
 };
 
@@ -268,7 +271,7 @@ function genLoot(room: Room) {
 function endCombat() {
   const run = G.run!;
   const room = cur();
-  G.phase = 'prep';
+  G.phase = 'prep'; G.prepAt = G.now;
   G.bullet = 0; G.projs = []; G.warn = [];
   if (!room.looted) { room.looted = true; genLoot(room); }
   sfx.clear();
@@ -631,11 +634,13 @@ function prepTick() {
     if (d < bd) { bd = d; best = it; }
   }
   G.prompt = '';
+  // 剛打完的瞬間、或 A 還在連打中，都不算互動，避免最後一擊順手按出門
+  const ready = G.now - G.prepAt > 0.45 && input.aGap > 0.4;
   if (best) {
     if (best.kind === 'brazier') {
       const cost = SIZES[room.size].cost;
       G.prompt = `A：點燈淨化（蠟燭 ${run.candles}/${cost}）`;
-      if (input.aP) {
+      if (input.aP && ready) {
         if (run.candles >= cost) {
           run.candles -= cost; room.lit = true; changed = true;
           addFx('ring', best.x, best.y, 0.6, 90, '#ffe9a8');
@@ -645,7 +650,8 @@ function prepTick() {
     } else {
       const to = run.rooms[room.doors[best.dir!]!];
       G.prompt = `A：抬棺前往 深度 ${to.row + 1}${to.opened ? (to.lit ? '（已點亮）' : '（未點亮）') : '（未開啟）'}`;
-      if (input.aP) { G.trans = { t: 0, to: to.id, via: best.dir!, done: false }; sfx.door(); }
+      // 出門要確認：先開地圖標出目的地，再按一次 A 才走
+      if (input.aP && ready) { G.mapPick = { to: to.id, via: best.dir! }; G.mapT = 0; G.screen = 'map'; sfx.cue(); }
     }
   }
   if (changed) saveRun(run);
@@ -677,7 +683,17 @@ export function update(dt: number) {
     else if (hit(r.plus) || input.rightP) { setBtnScale(settings.btn + BTN_STEP); sfx.cue(); }
     return;
   }
-  if (g.screen === 'map') { if (input.startP || input.selectP || input.aP || input.bP) g.screen = 'play'; return; }
+  if (g.screen === 'map') {
+    g.mapT += dt;
+    if (g.mapPick) {
+      // 出門確認：A 確認、B 或選單鍵取消。剛開啟的一瞬間不收 A，避免連按直接確認
+      if (input.aP && g.mapT > 0.35 && input.aGap > 0.4) {
+        g.trans = { t: 0, to: g.mapPick.to, via: g.mapPick.via, done: false };
+        g.mapPick = null; g.screen = 'play'; sfx.door();
+      } else if (input.bP || input.startP || input.selectP) { g.mapPick = null; g.screen = 'play'; }
+    } else if (input.startP || input.selectP || input.aP || input.bP) g.screen = 'play';
+    return;
+  }
 
   if (g.trans) {
     g.trans.t += dt;
@@ -687,7 +703,7 @@ export function update(dt: number) {
   }
   // 戰鬥中兩顆選單鍵都只是暫停；整備階段才看得到地圖
   if (g.phase === 'prep') {
-    if (input.selectP) { g.screen = 'map'; return; }
+    if (input.selectP) { g.mapPick = null; g.screen = 'map'; return; }
     if (input.startP) { g.screen = 'pause'; return; }
   } else if (input.startP || input.selectP) { g.screen = 'pause'; return; }
 
