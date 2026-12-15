@@ -27,7 +27,7 @@ export const COFFIN_R = 11;
 
 /** 暫停畫面上調按鈕大小的兩顆鍵的位置 */
 export function pauseButtons() {
-  const y = viewport().y + VIEW_H + 78;
+  const y = viewport().y + 122; // 放在熱區內，不會和下方的按鈕重疊
   return { y, minus: { x: view.W / 2 - 62, y }, plus: { x: view.W / 2 + 62, y } };
 }
 

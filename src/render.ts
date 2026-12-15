@@ -57,9 +57,9 @@ export function render(c: Ctx) {
   const pulse = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(performance.now() / 90));
   for (const w of G.warn) {
     const d = doorPos(w.door, rw, rh);
-    if (d.y + oy < vp.y) {
+    if (d.y + oy < view.safeT) {
       c.globalAlpha = pulse;
-      rect(c, clampN(d.x + ox - 24, 0, W - 48), vp.y + 24, 48, 3, '#ff3b30');
+      rect(c, clampN(d.x + ox - 24, 0, W - 48), view.safeT + 2, 48, 3, '#ff3b30');
       c.globalAlpha = 1;
     }
   }
@@ -239,10 +239,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
 
 function drawHud(c: Ctx) {
   const run = G.run!;
-  // 血條等資訊貼在熱區的上緣
+  // 血條等資訊貼在熱區上緣的外側：一般房間的頂端就在熱區上緣，這樣不會蓋到房間
   const { W } = view;
   const vp = viewport();
-  const y = vp.y + 3;
+  const y = vp.y - 22;
   // 只在左右兩角墊底色，中間留空：往上的門在正中央，不能被蓋住
   rect(c, 0, y - 3, 60, 25, 'rgba(0,0,0,0.5)');
   rect(c, W - 86, y - 3, 86, 25, 'rgba(0,0,0,0.5)');
@@ -301,9 +301,9 @@ function drawControls(c: Ctx) {
 function overlay(c: Ctx, title: string, lines: string[], col = '#fff') {
   const { W, H } = view;
   rect(c, 0, 0, W, H, 'rgba(0,0,0,0.72)');
-  const y = viewport().y + 60;
+  const y = viewport().y + 36;
   text(c, title, W / 2, y, 16, col, 'center');
-  lines.forEach((s, i) => text(c, s, W / 2, y + 26 + i * 14, 10, '#cfc9ba', 'center'));
+  lines.forEach((s, i) => text(c, s, W / 2, y + 24 + i * 14, 10, '#cfc9ba', 'center'));
 }
 
 function drawTitle(c: Ctx) {
