@@ -1,5 +1,7 @@
 // 佔位音效：用 WebAudio 合成的短嗶聲，之後換成正式素材。
 
+import { settings } from './settings';
+
 let ac: AudioContext | null = null;
 
 /** 手機瀏覽器要在使用者第一次觸碰後才能出聲 */
@@ -11,7 +13,8 @@ export function unlockAudio() {
 }
 
 function beep(freq: number, dur: number, type: OscillatorType = 'square', vol = 0.05, slide = 0, delay = 0) {
-  if (!ac || ac.state !== 'running') return;
+  if (!ac || ac.state !== 'running' || settings.vol <= 0) return;
+  vol *= settings.vol;
   const t = ac.currentTime + delay;
   const o = ac.createOscillator();
   const g = ac.createGain();

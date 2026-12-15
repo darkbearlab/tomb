@@ -1,7 +1,7 @@
 import { view } from './view';
 import { VIEW_W } from './config';
 import { initInput, endFrame } from './input';
-import { update, G } from './game';
+import { update, G, openMenu } from './game';
 import { render } from './render';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -41,7 +41,7 @@ function frame(t: number) {
 requestAnimationFrame(frame);
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && G.screen === 'play') G.screen = 'pause';
+  if (document.hidden && G.screen === 'play') openMenu();
   last = performance.now();
 });
 

@@ -36,7 +36,7 @@ export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: nu
   S: { w: 10, h: 8, cost: 1, base: 2 },  // 小：在熱區裡置中
   M: { w: 14, h: 10, cost: 2, base: 3 }, // 中：剛好等於熱區
   T: { w: 10, h: 14, cost: 2, base: 3 }, // 直長：往熱區下方延伸
-  L: { w: 14, h: 14, cost: 3, base: 4 }, // 大：寬度滿版，往熱區下方延伸
+  L: { w: 20, h: 18, cost: 3, base: 5 }, // 大：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
 };
 
 // 生命以「半格」為單位
@@ -45,7 +45,7 @@ export const COFFIN_HP = 12; // 6 盞燭火
 export const HEAL = 2; // 愛心／燭火道具各補一格
 
 export const PLAYER = {
-  speed: 72,
+  speed: 62,
   radius: 5,
   dashSpeed: 190, // × dashTime ≈ 27 像素，不到兩格
   dashTime: 0.14,
@@ -58,17 +58,17 @@ export const PLAYER = {
 /** 連段：1、2 普通；3 收尾；4 停頓後的重擊；5 蓄力突刺 */
 export const SWINGS = [
   null,
-  { dur: 0.22, hit: 0.07, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
-  { dur: 0.22, hit: 0.07, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
-  { dur: 0.34, hit: 0.09, reach: 28, arc: 2.6, dmg: 2, kb: 110 },
-  { dur: 0.42, hit: 0.12, reach: 30, arc: 6.3, dmg: 3, kb: 130 },
-  { dur: 0.3, hit: 0.06, reach: 46, arc: 0.7, dmg: 4, kb: 150 },
+  { dur: 0.28, hit: 0.09, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
+  { dur: 0.28, hit: 0.09, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
+  { dur: 0.42, hit: 0.12, reach: 28, arc: 2.6, dmg: 2, kb: 110 },
+  { dur: 0.52, hit: 0.16, reach: 30, arc: 6.3, dmg: 3, kb: 130 },
+  { dur: 0.36, hit: 0.08, reach: 46, arc: 0.7, dmg: 4, kb: 150 },
 ] as const;
 
 export const COMBO = {
   buffer: 0.13, // 輸入緩衝
-  chain: 0.25, // 揮完後多久內再按算連段
-  delayEnd: 0.6, // 第二下後停頓到這個時間內按 → 重擊
+  chain: 0.3, // 揮完後多久內再按算連段
+  delayEnd: 0.7, // 第二下後停頓到這個時間內按 → 重擊
   cancel: 0.6, // 揮到動作的幾成可以接下一下
   holdToCharge: 0.3,
   chargeFull: 0.45,
@@ -84,15 +84,15 @@ export const EDEF: Record<EType, {
   dmg: number; thP: number; thC: number; col: string; minDepth: number; weight: number; armor: boolean;
 }> = {
   // 偏好玩家的近戰
-  grunt: { hp: 3, spd: 28, r: 6, wind: 0.8, rec: 0.9, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false },
+  grunt: { hp: 5, spd: 24, r: 6, wind: 0.95, rec: 1.0, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false },
   // 偏好聖棺的重型
-  defiler: { hp: 5, spd: 18, r: 8, wind: 1.2, rec: 1.3, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true },
+  defiler: { hp: 8, spd: 15, r: 8, wind: 1.4, rec: 1.45, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 10, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true },
   // 遠程，偏好玩家
-  spitter: { hp: 2, spd: 22, r: 5, wind: 1.0, rec: 1.6, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
+  spitter: { hp: 4, spd: 19, r: 5, wind: 1.15, rec: 1.8, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false },
 };
 
 /** 遠程敵人的子彈速度（像素／秒） */
-export const PROJ_SPEED = 65;
+export const PROJ_SPEED = 55;
 
 export const THREAT = { perDmg: 5, decay: 1.5 };
 
@@ -102,6 +102,10 @@ export const WAVE = {
   nativeDes: 0.1, // 褻瀆對原生波的加成
   farDes: 0.15, // 褻瀆對援軍波的加成
   cap: 8,
+  batch: 3,       // 傳送進場時一批最多幾隻
+  batchGap: 3.2,  // 每一批間隔幾秒
+  teleport: 0.35, // 援軍裡有多少比例不走門、直接傳送進來
+  tpWarn: 1.0,    // 傳送前地上的預告時間
 };
 
 export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08, relic: 0.4 /* 每間打完掉聖物的機率 */ };

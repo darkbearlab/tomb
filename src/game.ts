@@ -2,18 +2,18 @@ import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, HEAL, SWINGS, COMBO, MIRACLE_NEED,
   AURA_R, AURA_SLOW, EDEF, EType, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED,
 } from './config';
-import { input } from './input';
+import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
-import { settings, setBtnScale, BTN_STEP } from './settings';
+import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
 import { saveRun, loadRun, clearRun } from './save';
 import { RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS } from './relics';
 
-export type Screen = 'title' | 'saint' | 'coffin' | 'play' | 'pause' | 'map' | 'relics' | 'over' | 'win' | 'revive';
+export type Screen = 'title' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'over' | 'win' | 'revive';
 export type Phase = 'intro' | 'combat' | 'prep';
 type PState = 'idle' | 'swing' | 'dash' | 'charge';
-type EState = 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun';
+type EState = 'hold' | 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun';
 
 export interface Enemy {
   t: EType; x: number; y: number; hp: number; st: EState; tm: number; dir: number;
@@ -27,10 +27,12 @@ export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic'; x: 
 
 export const COFFIN_R = 11;
 
-/** 暫停畫面上調按鈕大小的兩顆鍵的位置 */
-export function pauseButtons() {
-  const y = viewport().y + 122; // 放在熱區內，不會和下方的按鈕重疊
-  return { y, minus: { x: view.W / 2 - 62, y }, plus: { x: view.W / 2 + 62, y } };
+/** 暫停選單的版面（畫面和點擊判定共用） */
+export const MENU_TABS = ['狀態', '聖物', '設定'] as const;
+export const SET_ROWS = 4;
+export function menuGeom() {
+  const { W, safeT } = view;
+  return { tabY: safeT + 8, tabH: 20, tabW: W / 3, rowY: safeT + 50, rowH: 30, minusX: W - 86, plusX: W - 24 };
 }
 
 export const G = {
@@ -59,6 +61,8 @@ export const G = {
   pick: { saint: 0, coffin: 0 },
   prevDir: -1, nav: -1,     // 選單用：方向「剛被推到」哪一邊
   /** 聖物畫面：view 整理、pick 撿起地上的、wash 洗滌 */
+  pm: { tab: 0, sel: 0, t: 0 },             // 暫停選單：分頁、選到第幾列
+  drag: null as BtnKey | null,              // 編輯按鈕位置時正在拖的那一顆
   menu: { mode: 'view' as 'view' | 'pick' | 'wash', sel: 0, item: null as Item | null, confirm: false, t: 0 },
 };
 
@@ -257,19 +261,15 @@ function spawnWave(w: Wave) {
   const { rw, rh } = dims();
   for (const g of w.groups) {
     if (!g.door) {
-      for (const t of g.types) {
-        let x = 0, y = 0;
-        for (let i = 0; i < 30; i++) {
-          x = TILE + 8 + Math.random() * (rw - TILE * 2 - 16);
-          y = TILE + 8 + Math.random() * (rh - TILE * 2 - 16);
-          if (Math.hypot(x - rw / 2, y - rh / 2) > 36 && Math.hypot(x - G.p.x, y - G.p.y) > 36) break;
-        }
-        G.enemies.push(mkEnemy(t, x, y, 'spawn', 0.8));
-      }
+      // 房間原生的敵人：分批傳送進來，每批最多 WAVE.batch 隻
+      g.types.forEach((t, i) =>
+        G.enemies.push(mkEnemy(t, 0, 0, 'hold', Math.floor(i / WAVE.batch) * WAVE.batchGap + (i % WAVE.batch) * 0.15)));
     } else {
       const d = doorPos(g.door, rw, rh);
       const [ix, iy] = INWARD[g.door];
       g.types.forEach((t, i) => {
+        // 援軍不一定走門：一部分直接傳送到房間裡
+        if (Math.random() < WAVE.teleport) { G.enemies.push(mkEnemy(t, 0, 0, 'hold', 0.6 + i * 0.5)); return; }
         const j = (Math.random() - 0.5) * 20;
         G.enemies.push(mkEnemy(t, d.x, d.y, 'wait', i * 0.4, d.x + ix * 26 + iy * j, d.y + iy * 26 + ix * j));
       });
@@ -366,7 +366,7 @@ function hurtCoffin(dmg: number) {
 }
 
 function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, stun = 0.25) {
-  if (e.st === 'wait' || e.st === 'spawn' || e.hp <= 0) return false;
+  if (e.st === 'hold' || e.st === 'wait' || e.st === 'spawn' || e.hp <= 0) return false;
   e.hp -= dmg;
   e.flash = 0.12;
   e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
@@ -394,7 +394,7 @@ function castMiracle() {
   for (const e of G.enemies) {
     const d = Math.hypot(e.x - p.x, e.y - p.y) || 1;
     damageEnemy(e, 3, (e.x - p.x) / d, (e.y - p.y) / d, 120, 1.5);
-    if (e.hp > 0 && e.st !== 'wait' && e.st !== 'spawn') { e.st = 'stun'; e.tm = 1.5; }
+    if (e.hp > 0 && e.st !== 'hold' && e.st !== 'wait' && e.st !== 'spawn') { e.st = 'stun'; e.tm = 1.5; }
   }
   G.projs = [];
   G.flash = 0.3; G.hitstop = 0.15; G.shake = 0.3;
@@ -561,9 +561,24 @@ function updateEnemies(dt: number) {
   const { rw, rh } = dims();
   const cx = rw / 2, cy = rh / 2;
   const p = G.p;
+  const anyActive = G.enemies.some(e => e.st !== 'hold');
   for (const e of G.enemies) {
     const d = EDEF[e.t];
     e.flash -= dt; e.cd -= dt;
+    if (e.st === 'hold') {
+      // 還沒到場。時間到了才決定傳送到哪裡：避開聖棺和玩家身邊。
+      // 場上已經沒有敵人時，下一批會提早來，不讓玩家乾等
+      e.tm -= dt * (anyActive ? 1 : 4);
+      if (e.tm <= 0) {
+        for (let i = 0; i < 30; i++) {
+          e.x = TILE + 8 + Math.random() * (rw - TILE * 2 - 16);
+          e.y = TILE + 8 + Math.random() * (rh - TILE * 2 - 16);
+          if (Math.hypot(e.x - cx, e.y - cy) > 40 && Math.hypot(e.x - p.x, e.y - p.y) > 44) break;
+        }
+        e.st = 'spawn'; e.tm = WAVE.tpWarn; sfx.warn();
+      }
+      continue;
+    }
     if (e.st === 'wait') { e.tm -= dt; if (e.tm <= 0) e.st = 'enter'; continue; }
     if (e.st === 'spawn') { e.tm -= dt; if (e.tm <= 0) e.st = 'chase'; continue; }
     const spd = d.spd * (Math.hypot(e.x - cx, e.y - cy) < auraR() ? clamp(AURA_SLOW + G.mods.auraSlow, 0.3, 1) : 1);
@@ -608,10 +623,10 @@ function updateEnemies(dt: number) {
   const live = G.enemies.filter(e => e.hp > 0);
   for (let i = 0; i < live.length; i++) {
     const a = live[i];
-    if (a.st === 'wait') continue;
+    if (a.st === 'wait' || a.st === 'hold') continue;
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
-      if (b.st === 'wait') continue;
+      if (b.st === 'wait' || b.st === 'hold') continue;
       const min = EDEF[a.t].r + EDEF[b.t].r;
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
       if (d < min && d > 0.01) {
@@ -759,20 +774,107 @@ function relicsTick(dt: number) {
     recalc(); saveRun(run); sfx.light();
     banner(`${relicDef(h.id).name}：${relicDef(h.id).blessText}`, 3);
     close();
-  } else {
-    // 整理：丟掉選到的那一件（要按兩次），會留在這個房間的地上
-    const h = run.relics[m.sel];
-    if (!h) return;
-    if (!m.confirm) { m.confirm = true; sfx.cue(); return; }
-    run.relics.splice(m.sel, 1);
-    const { rw, rh } = dims();
-    room.items.push({
-      t: 'relic', id: h.id, washed: h.washed,
-      x: clamp(G.p.x, TILE + 10, rw - TILE - 10), y: clamp(G.p.y + 12, TILE + 10, rh - TILE - 10),
-    });
-    m.confirm = false; m.sel = clamp(m.sel, 0, Math.max(0, run.relics.length - 1));
-    recalc(); saveRun(run); sfx.door();
   }
+}
+
+/** 丟掉選到的那一件（要按兩次），會留在這個房間的地上 */
+function discardSelected() {
+  const run = G.run!, m = G.menu, room = cur();
+  const h = run.relics[m.sel];
+  if (!h) return;
+  if (!m.confirm) { m.confirm = true; sfx.cue(); return; }
+  run.relics.splice(m.sel, 1);
+  const { rw, rh } = dims();
+  room.items.push({
+    t: 'relic', id: h.id, washed: h.washed,
+    x: clamp(G.p.x, TILE + 10, rw - TILE - 10), y: clamp(G.p.y + 12, TILE + 10, rh - TILE - 10),
+  });
+  m.confirm = false; m.sel = clamp(m.sel, 0, Math.max(0, run.relics.length - 1));
+  recalc(); saveRun(run); sfx.door();
+}
+
+// ───────────── 暫停選單 ─────────────
+
+export function openMenu() {
+  G.screen = 'pause';
+  G.pm.t = 0; G.pm.sel = 0;
+  G.menu.mode = 'view'; G.menu.sel = 0; G.menu.confirm = false;
+}
+
+function menuTick(dt: number) {
+  const pm = G.pm, run = G.run!, g = menuGeom();
+  pm.t += dt;
+  if (pm.t > 0.2 && (input.startP || input.bP)) { G.screen = 'play'; G.prepAt = G.now - 0.2; return; }
+
+  // 換分頁：推左右、按另一顆選單鍵，或直接點分頁
+  let tab = pm.tab;
+  const n = MENU_TABS.length;
+  if (G.nav === 0 || input.selectP) tab = (tab + 1) % n;
+  else if (G.nav === 4) tab = (tab + n - 1) % n;
+  if (input.downP && input.downY >= g.tabY - 4 && input.downY < g.tabY + g.tabH + 4) tab = clamp(Math.floor(input.downX / g.tabW), 0, n - 1);
+  if (tab !== pm.tab) { pm.tab = tab; pm.sel = 0; G.menu.sel = 0; G.menu.confirm = false; sfx.cue(); return; }
+
+  const a = input.aP && pm.t > 0.3 && input.aGap > 0.25;
+  const tapRow = (y0: number, h: number, count: number) =>
+    input.downP && input.downY >= y0 && input.downY < y0 + h * count && input.downY < view.H * 0.5
+      ? Math.floor((input.downY - y0) / h) : -1;
+
+  if (pm.tab === 1) {
+    // 聖物：檢視說明；整備階段可以丟棄，戰鬥中只能看
+    const m = G.menu, rows = relicRows();
+    let sel = m.sel;
+    if (G.nav === 6) sel--; else if (G.nav === 2) sel++;
+    const t = tapRow(rows.y0, rows.h, MAX_RELICS);
+    if (t >= 0) sel = t;
+    sel = clamp(sel, 0, Math.max(0, run.relics.length - 1));
+    if (sel !== m.sel) { m.sel = sel; m.confirm = false; sfx.cue(); }
+    if (a) { if (G.phase === 'prep') discardSelected(); else sfx.deny(); }
+  } else if (pm.tab === 2) {
+    let sel = pm.sel;
+    if (G.nav === 6) sel--; else if (G.nav === 2) sel++;
+    const t = tapRow(g.rowY, g.rowH, SET_ROWS);
+    if (t >= 0) sel = t;
+    sel = clamp(sel, 0, SET_ROWS - 1);
+    if (sel !== pm.sel) { pm.sel = sel; sfx.cue(); }
+    // 點 －／＋ 調整；按 A 則是往上加，到頂後繞回最小
+    const near = (x: number) => t >= 0 && Math.abs(input.downX - x) < 20;
+    const step = near(g.minusX) ? -1 : near(g.plusX) ? 1 : 0;
+    if (pm.sel === 0) {
+      if (step) setVolume(settings.vol + step * 0.25);
+      else if (a) setVolume(settings.vol >= 1 ? 0 : settings.vol + 0.25);
+      if (step || a) sfx.cue();
+    } else if (pm.sel === 1) {
+      if (step) setBtnScale(settings.btn + step * BTN_STEP);
+      else if (a) setBtnScale(settings.btn >= BTN_MAX - 0.01 ? BTN_MIN : settings.btn + BTN_STEP);
+      if (step || a) sfx.cue();
+    } else if (pm.sel === 2 && (a || (t === 2 && input.downX > view.W * 0.5))) {
+      G.screen = 'layout'; G.drag = null; G.sceneT = 0; sfx.cue();
+    } else if (pm.sel === 3 && (a || (t === 3 && input.downX > view.W * 0.5))) {
+      resetPositions(); sfx.light(); banner('按鈕位置已恢復預設');
+    }
+  }
+}
+
+/** 編輯按鈕位置：直接拖曳搖桿、A、B 三顆 */
+function layoutTick() {
+  if (G.sceneT > 0.3 && (input.startP || input.selectP)) { G.drag = null; saveSettings(); G.screen = 'pause'; return; }
+  if (input.downP && !input.startP && !input.selectP) {
+    const L = layout();
+    let best: BtnKey | null = null, bd = 1e9;
+    for (const k of ['pad', 'A', 'B'] as BtnKey[]) {
+      const d = Math.hypot(input.downX - L[k].x, input.downY - L[k].y) - L[k].r;
+      if (d < 16 && d < bd) { bd = d; best = k; }
+    }
+    G.drag = best;
+  }
+  if (G.drag && input.held) {
+    const k = G.drag, o = settings.pos[k];
+    let L = layout();
+    o.x += input.px - L[k].x; o.y += input.py - L[k].y;
+    // 版面會把位置夾在螢幕下半部裡；把夾掉的部分從位移扣回來，才不會越拖越遠
+    L = layout();
+    o.x += L[k].x - input.px; o.y += L[k].y - input.py;
+  } else if (G.drag) { G.drag = null; saveSettings(); }
 }
 
 // ───────────── 主更新 ─────────────
@@ -825,17 +927,8 @@ export function update(dt: number) {
     return;
   }
   if (g.screen === 'relics') { relicsTick(dt); return; }
-  if (g.screen === 'pause') {
-    if (input.startP || input.selectP) { g.screen = 'play'; return; }
-    // 整備階段可以從暫停畫面整理聖物；戰鬥中是純暫停
-    if (g.phase === 'prep' && input.aP && input.aGap > 0.3) { openRelics('view', null); return; }
-    // 暫停畫面上的「按鈕大小」－／＋
-    const r = pauseButtons();
-    const hit = (b: { x: number; y: number }) => input.downP && Math.abs(input.downX - b.x) < 22 && Math.abs(input.downY - b.y) < 16;
-    if (hit(r.minus) || input.leftP) { setBtnScale(settings.btn - BTN_STEP); sfx.cue(); }
-    else if (hit(r.plus) || input.rightP) { setBtnScale(settings.btn + BTN_STEP); sfx.cue(); }
-    return;
-  }
+  if (g.screen === 'pause') { menuTick(dt); return; }
+  if (g.screen === 'layout') { layoutTick(); return; }
   if (g.screen === 'map') {
     g.mapT += dt;
     if (g.mapPick) {
@@ -857,8 +950,8 @@ export function update(dt: number) {
   // 戰鬥中兩顆選單鍵都只是暫停；整備階段才看得到地圖
   if (g.phase === 'prep') {
     if (input.selectP) { g.mapPick = null; g.screen = 'map'; return; }
-    if (input.startP) { g.screen = 'pause'; return; }
-  } else if (input.startP || input.selectP) { g.screen = 'pause'; return; }
+    if (input.startP) { openMenu(); return; }
+  } else if (input.startP || input.selectP) { openMenu(); return; }
 
   if (g.shake > 0) g.shake -= dt;
   if (g.coffinFlash > 0) g.coffinFlash -= dt;

@@ -1,7 +1,7 @@
-import { TILE, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, SWINGS, COMBO, MIRACLE_NEED, AURA_R, EDEF } from './config';
+import { TILE, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, SWINGS, COMBO, MIRACLE_NEED, AURA_R, AURA_SLOW, HEAL, EDEF } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis } from './input';
-import { G, cur, dims, doorPos, interactables, pauseButtons, COFFIN_R, auraR, miracleNeed, relicRows } from './game';
+import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS } from './game';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS } from './relics';
 import { settings } from './settings';
 import { Dir4, desecration } from './map';
@@ -93,17 +93,8 @@ export function render(c: Ctx) {
   }
   if (G.flash > 0) { c.globalAlpha = Math.min(0.7, G.flash * 4); rect(c, 0, 0, W, H, '#fff'); c.globalAlpha = 1; }
 
-  if (G.screen === 'pause') {
-    overlay(c, '暫停', G.phase === 'prep' ? ['按下方的選單鍵繼續', 'A：整理聖物'] : ['按下方的選單鍵繼續']);
-    const b = pauseButtons();
-    text(c, '按鈕大小', W / 2, b.y - 20, 9, '#cfc9ba', 'center');
-    for (const [p, s] of [[b.minus, '－'], [b.plus, '＋']] as const) {
-      rect(c, p.x - 18, p.y - 12, 36, 24, 'rgba(255,255,255,0.18)');
-      text(c, s, p.x, p.y, 14, '#fff', 'center');
-    }
-    text(c, `${Math.round(settings.btn * 100)}%`, W / 2, b.y, 14, '#ffe9a8', 'center');
-    drawControls(c); // 疊在最上面，調整時直接看得到大小
-  }
+  if (G.screen === 'pause') { drawMenu(c); drawControls(c); }
+  else if (G.screen === 'layout') drawLayoutEdit(c);
   else if (G.screen === 'map') { drawMap(c); drawControls(c); } // 按鈕疊在上面，確認時看得到 A／B
   else if (G.screen === 'over') overlay(c, G.overWhy, [`抵達深度 ${cur().row + 1} / ${G.run.depth}`, '', 'A：回到標題']);
   else if (G.screen === 'win') {
@@ -198,10 +189,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
 
   // 敵人
   for (const e of G.enemies) {
-    if (e.st === 'wait') continue;
+    if (e.st === 'wait' || e.st === 'hold') continue;
     const d = EDEF[e.t];
     if (e.st === 'spawn') {
-      const k = 1 - e.tm / 0.8;
+      const k = 1 - e.tm / 1.0;
       c.strokeStyle = d.col; c.lineWidth = 1;
       c.strokeRect(Math.round(e.x - d.r) + 0.5, Math.round(e.y - d.r) + 0.5, d.r * 2 - 1, d.r * 2 - 1);
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
@@ -540,6 +531,23 @@ function drawRelics(c: Ctx) {
 
   const rows = relicRows();
   const selectable = m.mode !== 'pick' || full;
+  relicList(c, selectable);
+
+  const fy = rows.y0 + MAX_RELICS * rows.h + 10;
+  const cur = run.relics[m.sel];
+  let hint = 'B：返回';
+  if (m.mode === 'pick') hint = full ? 'A：和選到的交換　　B：不拿' : 'A：帶走　　B：不拿';
+  else if (m.mode === 'wash') hint = cur && !cur.washed ? 'A：洗滌這一件　　B：返回' : '這一件已經洗滌過了　　B：返回';
+  else if (cur) hint = m.confirm ? '再按一次 A：丟在這個房間' : 'A：丟棄　　B：返回';
+  else hint = '還沒有聖物　　B：返回';
+  text(c, hint, W / 2, fy, 10, m.confirm ? '#ff9b8a' : '#fff', 'center');
+  if (selectable && run.relics.length > 1) text(c, '推上下或直接點選', W / 2, fy + 14, 8, '#8f897a', 'center');
+}
+
+/** 身上聖物的清單（聖物畫面和暫停選單共用） */
+function relicList(c: Ctx, selectable: boolean) {
+  const run = G.run!, m = G.menu, { W } = view;
+  const rows = relicRows();
   for (let i = 0; i < MAX_RELICS; i++) {
     const y = rows.y0 + i * rows.h, h = run.relics[i];
     const on = selectable && i === m.sel && !!h;
@@ -552,14 +560,114 @@ function drawRelics(c: Ctx) {
     if (!h.washed) text(c, `「${d.verse}」`, W - 14, y + 8, 8, '#a89f8a', 'right');
     text(c, relicText(h), 30, y + 20, 9, h.washed ? '#ffd76a' : '#c79bf0');
   }
+}
 
-  const fy = rows.y0 + MAX_RELICS * rows.h + 10;
-  const cur = run.relics[m.sel];
-  let hint = 'B：返回';
-  if (m.mode === 'pick') hint = full ? 'A：和選到的交換　　B：不拿' : 'A：帶走　　B：不拿';
-  else if (m.mode === 'wash') hint = cur && !cur.washed ? 'A：洗滌這一件　　B：返回' : '這一件已經洗滌過了　　B：返回';
-  else if (cur) hint = m.confirm ? '再按一次 A：丟在這個房間' : 'A：丟棄　　B：返回';
-  else hint = '還沒有聖物　　B：返回';
-  text(c, hint, W / 2, fy, 10, m.confirm ? '#ff9b8a' : '#fff', 'center');
-  if (selectable && run.relics.length > 1) text(c, '推上下或直接點選', W / 2, fy + 14, 8, '#8f897a', 'center');
+// ───────────── 暫停選單 ─────────────
+
+function drawMenu(c: Ctx) {
+  const run = G.run!, pm = G.pm, g = menuGeom();
+  const { W, H, safeT } = view;
+  rect(c, 0, 0, W, H, 'rgba(0,0,0,0.9)');
+  MENU_TABS.forEach((name, i) => {
+    const on = i === pm.tab, x = i * g.tabW;
+    rect(c, x + 2, g.tabY, g.tabW - 4, g.tabH, on ? 'rgba(255,233,168,0.22)' : 'rgba(255,255,255,0.06)');
+    if (on) rect(c, x + 2, g.tabY + g.tabH - 2, g.tabW - 4, 2, '#ffe9a8');
+    text(c, name, x + g.tabW / 2, g.tabY + g.tabH / 2, 11, on ? '#ffe9a8' : '#a09a8a', 'center');
+  });
+  const foot = Math.round(H * 0.5) - 10;
+
+  if (pm.tab === 0) {
+    const saint = SAINTS.find(x => x.id === run.saintId) ?? SAINTS[0];
+    const coffin = COFFINS.find(x => x.id === run.coffinId) ?? COFFINS[0];
+    const room = cur(), mo = G.mods;
+    let y = safeT + 40;
+    const line = (k: string, v: string, col = '#fff') => { text(c, k, 12, y, 9, '#a09a8a'); text(c, v, 58, y, 9, col); y += 12; };
+    line('聖人', `${saint.name}（${saint.type}）`);
+    line('聖棺', `${coffin.name}・棺中：${coffin.saint}`);
+    line('生命', `愛心 ${run.hp / 2} / ${PLAYER_HP / 2}　燭火 ${run.coffin / 2} / ${COFFIN_HP / 2}`);
+    line('進度', `深度 ${room.row + 1} / ${run.depth}　蠟燭 ${run.candles}`);
+    const opened = run.rooms.filter(r => r.opened).length, lit = run.rooms.filter(r => r.lit).length;
+    line('聖墓', `已開啟 ${opened} 間　點亮 ${lit} 間　褻瀆 ${desecration(run).toFixed(1)}`);
+    y += 3;
+    rect(c, 10, y - 6, W - 20, 1, 'rgba(255,255,255,0.15)');
+    y += 4;
+    // 數值：聖物帶來的加成是綠色，懲罰是紅色。good = 數字變大是好事還是壞事
+    const f1 = (v: number) => (Math.round(v * 100) / 100).toString();
+    const stat = (k: string, base: number, now: number, unit: string, good: 1 | -1, x: number) => {
+      const diff = Math.abs(now - base) > 1e-6;
+      const col = !diff ? '#e8e4d8' : (now - base) * good > 0 ? '#7be08a' : '#ff8a80';
+      text(c, k, x, y, 8, '#a09a8a');
+      text(c, `${f1(now)}${unit}${diff ? (now > base ? ' ▲' : ' ▼') : ''}`, x + 100, y, 8, col, 'right');
+    };
+    const sw = SWINGS[1]!;
+    const rowsL: [string, number, number, string, 1 | -1][] = [
+      ['移動速度', PLAYER.speed, PLAYER.speed * mo.move, '', 1],
+      ['揮擊距離', sw.reach, sw.reach * mo.reach, '', 1],
+      ['攻擊速度', 100, 100 * mo.atkSpd, '%', 1],
+      ['重擊傷害', SWINGS[4]!.dmg, Math.max(1, SWINGS[4]!.dmg + mo.heavy), '', 1],
+      ['衝刺冷卻', PLAYER.dashCd, PLAYER.dashCd * mo.dashCd, '秒', -1],
+      ['受傷無敵', PLAYER.hurtInv, PLAYER.hurtInv * mo.inv, '秒', 1],
+    ];
+    const rowsR: [string, number, number, string, 1 | -1][] = [
+      ['子彈時間', PLAYER.bulletTime, Math.max(0.6, PLAYER.bulletTime + mo.bullet), '秒', 1],
+      ['神蹟需求', MIRACLE_NEED, miracleNeed(), '次', -1],
+      ['光環範圍', AURA_R, auraR(), '', 1],
+      ['光環內敵速', AURA_SLOW * 100, clampN(AURA_SLOW + mo.auraSlow, 0.3, 1) * 100, '%', -1],
+      ['道具回復', HEAL / 2, Math.max(1, HEAL + mo.heal) / 2, '格', 1],
+    ];
+    const y0 = y;
+    for (const r of rowsL) { stat(r[0], r[1], r[2], r[3], r[4], 12); y += 11; }
+    y = y0;
+    for (const r of rowsR) { stat(r[0], r[1], r[2], r[3], r[4], W / 2 + 4); y += 11; }
+    y = y0 + 6 * 11 + 6;
+    const good = run.relics.filter(h => h.washed).length, bad = run.relics.length - good;
+    text(c, run.relics.length ? `聖物 ${run.relics.length} / ${MAX_RELICS}：祝福 ${good}、詛咒 ${bad}（綠＝加成　紅＝懲罰）` : '還沒有聖物，數值都是基本值',
+      W / 2, y, 8, '#cfc9ba', 'center');
+  } else if (pm.tab === 1) {
+    text(c, '未洗滌的聖物帶著詛咒，在聖泉洗滌後變成祝福', W / 2, safeT + 40, 8, '#cfc9ba', 'center');
+    relicList(c, true);
+    const h = run.relics[G.menu.sel];
+    const hint = !h ? '還沒有聖物' : G.phase !== 'prep' ? '戰鬥中只能檢視' : G.menu.confirm ? '再按一次 A：丟在這個房間' : 'A：丟棄選到的聖物';
+    text(c, hint, W / 2, foot - 14, 9, G.menu.confirm ? '#ff9b8a' : '#cfc9ba', 'center');
+  } else {
+    const labels = ['音量', '按鈕大小', '按鈕位置', '按鈕位置'];
+    for (let i = 0; i < labels.length; i++) {
+      const y = g.rowY + i * g.rowH, on = i === pm.sel, my = y + (g.rowH - 3) / 2;
+      rect(c, 10, y, W - 20, g.rowH - 3, on ? 'rgba(255,233,168,0.20)' : 'rgba(255,255,255,0.05)');
+      if (on) { c.strokeStyle = '#ffe9a8'; c.lineWidth = 1; c.strokeRect(10.5, y + 0.5, W - 21, g.rowH - 4); }
+      text(c, labels[i], 18, my, 10, '#fff');
+      if (i < 2) {
+        for (const [x, sgn] of [[g.minusX, '－'], [g.plusX, '＋']] as const) {
+          rect(c, x - 13, my - 10, 26, 20, 'rgba(255,255,255,0.16)');
+          text(c, sgn, x, my, 12, '#fff', 'center');
+        }
+        const v = i === 0 ? (settings.vol <= 0 ? '靜音' : `${Math.round(settings.vol * 100)}%`) : `${Math.round(settings.btn * 100)}%`;
+        text(c, v, (g.minusX + g.plusX) / 2, my, 11, '#ffe9a8', 'center');
+      } else {
+        rect(c, W - 100, my - 10, 86, 20, 'rgba(255,255,255,0.16)');
+        text(c, i === 2 ? '拖曳編輯' : '恢復預設', W - 57, my, 10, '#ffe9a8', 'center');
+      }
+    }
+    text(c, '推上下選擇，A 或直接點選來調整', W / 2, foot - 14, 8, '#8f897a', 'center');
+  }
+  text(c, '◀ ▶ 換分頁　　B 或選單鍵：回到遊戲', W / 2, foot, 8, '#8f897a', 'center');
+}
+
+function drawLayoutEdit(c: Ctx) {
+  const { W, H } = view;
+  rect(c, 0, 0, W, H, 'rgba(0,0,0,0.82)');
+  const y = viewport().y + 30;
+  text(c, '編輯按鈕位置', W / 2, y, 14, '#ffe9a8', 'center');
+  text(c, '直接拖曳搖桿、A、B 到順手的位置', W / 2, y + 22, 9, '#cfc9ba', 'center');
+  text(c, '搖桿放在哪一邊，那半邊就是搖桿區', W / 2, y + 36, 9, '#cfc9ba', 'center');
+  text(c, '按下方的選單鍵完成', W / 2, y + 56, 10, '#fff', 'center');
+  // 可以放的範圍
+  c.strokeStyle = 'rgba(255,233,168,0.35)'; c.lineWidth = 1;
+  c.strokeRect(0.5, Math.round(H * 0.5) + 0.5, W - 1, Math.round(H * 0.5 - view.safeB - 22));
+  drawControls(c);
+  if (G.drag) {
+    const b = layout()[G.drag];
+    c.strokeStyle = '#ffe9a8'; c.lineWidth = 2;
+    c.beginPath(); c.arc(b.x, b.y, b.r + 4, 0, Math.PI * 2); c.stroke();
+  }
 }

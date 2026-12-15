@@ -12,6 +12,7 @@ export const input = {
   leftP: false, rightP: false, // 鍵盤左右（選單用）
   aAt: 0, bAt: 0, // 按下的時間（秒），用來判斷 A+B 同按
   aGap: 9, // 這次按 A 距離上一次按 A 隔了幾秒；很短代表正在連打
+  held: false, px: 0, py: 0, // 有沒有手指壓著、最後一根手指的位置（編輯按鈕位置用）
 };
 
 export function layout() {
@@ -20,10 +21,16 @@ export function layout() {
   const sc = settings.btn;
   const pr = 38 * sc, br = 19 * sc;
   const ax = W - 8 - br, ay = by - 32 - br * 2.6;
+  // 玩家可以在設定裡拖曳調整位置；位移存在 settings.pos，這裡夾在螢幕下半部以內
+  const at = (k: 'pad' | 'A' | 'B', x: number, y: number, r: number) => ({
+    x: Math.min(W - r, Math.max(r, x + settings.pos[k].x)),
+    y: Math.min(by - 22 - r, Math.max(H * 0.5 + r, y + settings.pos[k].y)),
+    r,
+  });
   return {
-    pad: { x: 10 + pr, y: by - 34 - pr, r: pr },
-    A: { x: ax, y: ay, r: br },
-    B: { x: ax - br * 1.7, y: ay + br * 1.6, r: br },
+    pad: at('pad', 10 + pr, by - 34 - pr, pr),
+    A: at('A', ax, ay, br),
+    B: at('B', ax - br * 1.7, ay + br * 1.6, br),
     sel: { x: W / 2 - 22, y: by - 16, w: 34, h: 12 },
     sta: { x: W / 2 + 22, y: by - 16, w: 34, h: 12 },
   };
@@ -97,6 +104,7 @@ function recompute() {
     }
   }
   touchDir = sd;
+  input.held = ptrs.size > 0;
   if (!hasStick) stick.active = false;
   input.dir = sd >= 0 ? sd : keyDir();
   setA(a || keys.has('KeyJ') || keys.has('KeyZ'));
@@ -118,9 +126,11 @@ export function initInput(el: HTMLElement) {
     input.downP = true; input.downX = x; input.downY = y;
     if (inRect(x, y, L.sel)) input.selectP = true;
     else if (inRect(x, y, L.sta)) input.startP = true;
-    else if (y > view.H * 0.5) role = x < view.W * 0.5 ? 'stick' : 'btn';
+    // 搖桿在哪一半邊，那一半邊就是搖桿區（按鈕位置可以改，左右手都能用）
+    else if (y > view.H * 0.5) role = (x < view.W * 0.5) === (L.pad.x < view.W * 0.5) ? 'stick' : 'btn';
     else input.tapP = true;
     ptrs.set(e.pointerId, { role, x, y, ox: x, oy: y });
+    input.px = x; input.py = y;
     recompute();
   });
   el.addEventListener('pointermove', e => {
@@ -129,6 +139,7 @@ export function initInput(el: HTMLElement) {
     e.preventDefault();
     const { x, y } = pos(e);
     p.x = x; p.y = y;
+    input.px = x; input.py = y;
     recompute();
   });
   const up = (e: PointerEvent) => { ptrs.delete(e.pointerId); recompute(); };
