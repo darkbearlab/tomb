@@ -48,4 +48,5 @@ document.addEventListener('visibilitychange', () => {
 });
 
 (window as any).__G = G; // 除錯用
+(window as unknown as { __step: (n: number) => void }).__step = n => { for (let i = 0; i < n; i++) { update(STEP); endFrame(); } }; // 測試用：直接推進 n 格，不用等畫面
 (window as unknown as { __bump: () => void }).__bump = bumpLayout; // 測試用：手動改了格局之後讓尋路快取失效

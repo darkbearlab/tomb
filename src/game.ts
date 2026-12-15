@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, type RTag,
+  AURA_R, EDEF, EType, atkKind, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, type RTag,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
@@ -20,15 +20,21 @@ import {
 export type Screen = 'title' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'over' | 'win' | 'revive';
 export type Phase = 'intro' | 'combat' | 'prep';
 type PState = 'idle' | 'swing' | 'dash' | 'charge' | 'guard' | 'ghost' | 'stagger';
-type EState = 'hold' | 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun';
+type EState = 'hold' | 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun' | 'charge';
 
 export interface Enemy {
   t: EType; x: number; y: number; hp: number; st: EState; tm: number; dir: number;
   thP: number; thC: number; tx: number; ty: number; kx: number; ky: number; flash: number; cd: number;
   md: number; // 目前的移動方向（八方向），-1 = 還沒決定
   bt: number; // 在焚香光環裡累積的時間
+  id?: number;  // 流水號（召喚者用來數自己生了幾隻）
+  own?: number; // 是誰召喚出來的（召喚者的 id）
+  hit?: boolean; // 衝撞中：這一趟已經撞過玩家了
 }
-export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; life: number }
+/** push：打中時推開（負數拉近）；turn：每秒轉幾弧度（彎曲的子彈） */
+export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; life: number; push?: number; turn?: number }
+/** 留在地上的持續傷害區 */
+export interface Pool { x: number; y: number; r: number; life: number; tick: number; tt: number; dmg: number; col: string }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
 export interface Wave { dist: number; groups: { door: Dir4 | null; types: EType[] }[] }
 export interface Interactable { kind: 'brazier' | 'door' | 'font' | 'relic' | 'coffin'; x: number; y: number; dir?: Dir4; item?: Item }
@@ -56,8 +62,9 @@ export const G = {
     stagT: 0,  // 破綻／被震開的剩餘時間
     emp: 0,    // 強化型態剩餘時間（無敵型）
     mendT: 0,  // 慈愛光環的回血計時
+    kx: 0, ky: 0, // 被擊退／拉近的速度
   },
-  enemies: [] as Enemy[], projs: [] as Proj[], fx: [] as Fx[],
+  enemies: [] as Enemy[], projs: [] as Proj[], fx: [] as Fx[], pools: [] as Pool[], eid: 0,
   waves: [] as Wave[], waveIdx: -1, gap: 0, gapOn: false, introT: 0,
   warn: [] as { door: Dir4; n: number }[],
   banner: { s: '', t: 0 },
@@ -170,11 +177,11 @@ const addFx = (k: Fx['k'], x: number, y: number, life: number, r = 8, col = '#ff
 // ───────────── 開局、讀檔、換房間 ─────────────
 
 function resetRoomState() {
-  G.enemies = []; G.projs = []; G.fx = []; G.warn = [];
+  G.enemies = []; G.projs = []; G.fx = []; G.warn = []; G.pools = [];
   G.bullet = 0; G.hitstop = 0; G.gapOn = false; G.prompt = '';
   const p = G.p;
   p.st = 'idle'; p.step = 0; p.buf = 0; p.inv = 0; p.dashCd = 0; p.holdT = 0; p.endAt = -9;
-  p.stagT = 0; p.emp = 0; p.mendT = 0;
+  p.stagT = 0; p.emp = 0; p.mendT = 0; p.kx = 0; p.ky = 0;
 }
 
 /**
@@ -267,8 +274,9 @@ export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
     let total = 0;
     for (const t of Object.keys(EDEF) as EType[]) {
       const d = EDEF[t];
-      if (depth < d.minDepth || d.cost > left) continue;
-      if (!d.needs.every(x => tags.includes(x)) || d.avoid.some(x => tags.includes(x))) continue;
+      if (d.cost > left) continue;
+      if (ONLY) { if (!ONLY.includes(t)) continue; } // 測試：只出指定的種類
+      else if (depth < d.minDepth || !d.needs.every(x => tags.includes(x)) || d.avoid.some(x => tags.includes(x))) continue;
       let w = d.weight;
       for (const x of tags) w *= d.likes[x] ?? 1;
       opts.push([t, w]); total += w;
@@ -278,7 +286,7 @@ export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
     for (const [t, w] of opts) { roll -= w; if (roll <= 0) { pick = t; break; } }
     out.push(pick); left -= EDEF[pick].cost;
   }
-  if (!out.length) out.push('grunt'); // 預算再少也至少來一隻
+  if (!out.length) out.push(ONLY ? ONLY[0] : 'grunt'); // 預算再少也至少來一隻
   return out;
 }
 
@@ -329,7 +337,7 @@ function mkEnemy(t: EType, x: number, y: number, st: EState, tm: number, tx = x,
   const d = EDEF[t];
   const depth = cur().row + 1;
   return {
-    t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0, md: -1, bt: 0,
+    t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0, md: -1, bt: 0, id: ++G.eid, own: 0,
     hp: Math.round(d.hp * (1 + 0.12 * (depth - 1))),
     thP: d.thP, thC: d.thC,
   };
@@ -347,7 +355,7 @@ function spawnWave(w: Wave) {
       const [ix, iy] = INWARD[g.door];
       g.types.forEach((t, i) => {
         // 援軍不一定走門：一部分直接傳送到房間裡
-        if (Math.random() < WAVE.teleport) { G.enemies.push(mkEnemy(t, 0, 0, 'hold', 0.6 + i * 0.5)); return; }
+        if (EDEF[t].still || Math.random() < WAVE.teleport) { G.enemies.push(mkEnemy(t, 0, 0, 'hold', 0.6 + i * 0.5)); return; }
         const j = (Math.random() - 0.5) * 20;
         G.enemies.push(mkEnemy(t, d.x, d.y, 'wait', i * 0.4, d.x + ix * 26 + iy * j, d.y + iy * 26 + ix * j));
       });
@@ -420,6 +428,10 @@ function strikeHits(e: Enemy, x: number, y: number, r: number): boolean {
   const ux = DX[e.dir], uy = DY[e.dir];
   const rx = x - e.x, ry = y - e.y;
   const along = rx * ux + ry * uy, perp = Math.abs(rx * uy - ry * ux);
+  const k = atkKind(e.t);
+  if (k === 'summon') return false;
+  if (k === 'lob') return Math.hypot(x - e.tx, y - e.ty) <= d.lob!.radius + r;
+  if (k === 'charge') return along > -r && along <= d.charge!.dist + r && perp <= d.r + r;
   if (d.shot > 0) return along > 0 && along <= PROJ_SPEED * d.shot + r && perp <= 5 + r;
   return along > -r && along <= d.reach + r && perp <= d.wid / 2 + r;
 }
@@ -554,7 +566,8 @@ const B_KITS: Record<BKind, {
 };
 
 /** 回傳 true = 這次攻擊被用掉了（打中或被擋下）；false = 沒打到，攻擊繼續存在 */
-function hurtPlayer(dmg: number, fromX: number, fromY: number): boolean {
+/** push：打中時把玩家推開幾像素（負數＝往來源拉過去）。0 就只是原本的小退一步 */
+function hurtPlayer(dmg: number, fromX: number, fromY: number, push = 0): boolean {
   const p = G.p;
   const r = B_KITS[saint().b].onHit(dmg, fromX, fromY);
   if (r) return r === 'block';
@@ -563,7 +576,11 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number): boolean {
   p.inv = PLAYER.hurtInv * G.mods.inv;
   G.shake = 0.2; G.hitstop = 0.06;
   const kd = snap8(p.x - fromX, p.y - fromY);
-  p.x += DX[kd] * 8; p.y += DY[kd] * 8;
+  if (push) {
+    // 速度每秒衰減到 0.2%，所以總位移＝初速 ÷ 6.2
+    const sg = Math.sign(push), v = Math.abs(push) * 6.2;
+    p.kx = DX[kd] * v * sg; p.ky = DY[kd] * v * sg;
+  } else { p.x += DX[kd] * 8; p.y += DY[kd] * 8; }
   if (p.st !== 'idle') { p.st = 'idle'; p.step = 0; }
   sfx.hurt();
   if (G.run!.hp <= 0) gameOver('聖人倒下了');
@@ -583,7 +600,7 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
   e.hp -= dmg;
   e.flash = 0.12;
   if (!quiet) e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
-  if (!quiet && !(EDEF[e.t].armor && dmg < 2)) {
+  if (!quiet && !(EDEF[e.t].armor && dmg < 2) && !EDEF[e.t].still) {
     const kd = snap8(kx, ky); // 擊退也只走八方向
     e.st = 'stun'; e.tm = stun; e.kx = DX[kd] * kb; e.ky = DY[kd] * kb; e.md = -1;
   }
@@ -652,6 +669,13 @@ function applySwing(step: number) {
 
 function updatePlayer(dt: number) {
   const p = G.p;
+  if (p.kx || p.ky) {
+    // 被擊退或拉近：滑一段，撞到牆會被 solve 擋下
+    p.x += p.kx * dt; p.y += p.ky * dt;
+    const f = Math.pow(0.002, dt); p.kx *= f; p.ky *= f;
+    if (Math.hypot(p.kx, p.ky) < 6) p.kx = p.ky = 0;
+    solve(p, PLAYER.radius);
+  }
   const combat = G.phase !== 'prep';
   const run = G.run!;
   const sd = saint();
@@ -747,23 +771,67 @@ function pushOut(o: { x: number; y: number }, cx: number, cy: number, r: number)
 
 // ───────────── 敵人 ─────────────
 
-function strike(e: Enemy) {
+/**
+ * 彈幕樣式：給定發射的人、方向、傷害，回傳這一次要射出的子彈。
+ * 要加新樣式就在這裡加一個函式，再把代號加進 config 的 PatternId。
+ */
+const PATTERNS: Record<PatternId, (e: Enemy, ang: number, dmg: number, life: number, push: number) => Proj[]> = {
+  single: (e, a, dmg, life, push) => [shot(e, a, dmg, life, push)],
+  // 扇形三發
+  fan3: (e, a, dmg, life, push) => [-0.33, 0, 0.33].map(o => shot(e, a + o, dmg, life, push)),
+  // 兩發往外張開再彎回來的弧線
+  curve2: (e, a, dmg, life, push) => [-1, 1].map(sg => ({ ...shot(e, a + sg * 0.6, dmg, life, push), turn: -sg * 0.9 })),
+};
+const shot = (e: Enemy, a: number, dmg: number, life: number, push: number): Proj =>
+  ({ x: e.x + Math.cos(a) * 6, y: e.y + Math.sin(a) * 6, vx: Math.cos(a) * PROJ_SPEED, vy: Math.sin(a) * PROJ_SPEED, dmg, life, push });
+
+/** 預告結束、出手。回傳 true 表示這一招自己接管了後續狀態（例如衝撞），不要進硬直 */
+function strike(e: Enemy): boolean {
   const d = EDEF[e.t];
-  const { rw, rh } = dims();
   const dmg = d.dmg + Math.floor(cur().row / 5);
   const ux = DX[e.dir], uy = DY[e.dir];
-  if (d.shot > 0) {
-    G.projs.push({ x: e.x + ux * 6, y: e.y + uy * 6, vx: ux * PROJ_SPEED, vy: uy * PROJ_SPEED, dmg, life: d.shot });
-    return;
+  const kind = atkKind(e.t), push = d.push ?? 0;
+  const c = cpos();
+  if (kind === 'shot') {
+    G.projs.push(...PATTERNS[d.pattern ?? 'single'](e, e.dir * Math.PI / 4, dmg, d.shot, push));
+    return false;
+  }
+  if (kind === 'summon') {
+    // 在自己附近生出小兵（有傳送預告），不佔預算
+    const sm = d.summon!;
+    const have = G.enemies.filter(m => m.own === e.id && m.hp > 0).length;
+    for (let i = 0; i < Math.min(sm.n, sm.max - have); i++) {
+      const sp = freeSpot(cur(), (x, y) => { const q = Math.hypot(x - e.x, y - e.y); return q > 14 && q < 44; });
+      const m = mkEnemy(sm.type, sp.x, sp.y, 'spawn', WAVE.tpWarn);
+      m.own = e.id; G.enemies.push(m);
+    }
+    addFx('ring', e.x, e.y, 0.4, 26, d.col); sfx.warn();
+    return false;
+  }
+  if (kind === 'lob') {
+    // 落點爆開：範圍內的玩家和聖棺受傷，掩體被炸壞
+    const L = d.lob!, x = e.tx, y = e.ty;
+    addFx('ring', x, y, 0.3, L.radius, d.col); sfx.heavy();
+    // 從落點中心往外推；剛好站在正中央就往遠離投擲者的方向推
+    const mid = Math.hypot(G.p.x - x, G.p.y - y) < 5;
+    if (Math.hypot(G.p.x - x, G.p.y - y) <= L.radius + PLAYER.radius) hurtPlayer(dmg, mid ? e.x : x, mid ? e.y : y, push);
+    if (G.screen === 'play' && Math.hypot(c.x - x, c.y - y) <= L.radius + COFFIN_R) hurtCoffin(dmg);
+    breakIn(x - L.radius, y - L.radius, x + L.radius, y + L.radius, (bx, by) => Math.hypot(bx - x, by - y) <= L.radius + 4);
+    if (L.pool > 0) G.pools.push({ x, y, r: L.radius, life: L.pool, tick: L.tick, tt: L.tick, dmg, col: d.col });
+    return false;
+  }
+  if (kind === 'charge') {
+    e.st = 'charge'; e.tm = d.charge!.dist / d.charge!.spd; e.hit = false; e.md = -1;
+    sfx.swing();
+    return true;
   }
   const inBox = (tx: number, ty: number, tr: number) => strikeHits(e, tx, ty, tr);
   addFx('slash', e.x + ux * d.reach / 2, e.y + uy * d.reach / 2, 0.12, d.reach / 2, '#ffd0c0', e.dir);
-  if (inBox(G.p.x, G.p.y, PLAYER.radius)) hurtPlayer(dmg, e.x, e.y);
-  const c = cpos();
+  if (inBox(G.p.x, G.p.y, PLAYER.radius)) hurtPlayer(dmg, e.x, e.y, push);
   if (G.screen === 'play' && inBox(c.x, c.y, COFFIN_R)) hurtCoffin(dmg);
   // 敵人的攻擊也會打壞掩體
   breakIn(e.x - d.reach - 8, e.y - d.reach - 8, e.x + d.reach + 8, e.y + d.reach + 8, (x, y) => inBox(x, y, 6));
-  void rw; void rh;
+  return false;
 }
 
 /**
@@ -853,7 +921,20 @@ function updateEnemies(dt: number) {
       e.tm -= dt; if (e.tm <= 0) e.st = 'chase';
     } else if (e.st === 'windup') {
       e.tm -= dt;
-      if (e.tm <= 0) { strike(e); e.st = 'recover'; e.tm = d.rec; e.cd = 0; }
+      if (e.tm <= 0) { if (!strike(e)) { e.st = 'recover'; e.tm = d.rec; } e.cd = 0; }
+    } else if (e.st === 'charge') {
+      // 衝撞中：直直往前。撞到玩家造成傷害（一趟只算一次）；撞到聖棺、牆、掩體就停
+      const ch = d.charge!, ux = DX[e.dir], uy = DY[e.dir];
+      const v = ch.spd * (inAura ? auraSlow() : 1) * dt;
+      const nx = e.x + ux * v, ny = e.y + uy * v;
+      const dmg = d.dmg + Math.floor(room.row / 5);
+      let stop = false;
+      if (inCoffin(nx, ny, d.r, cx, cy)) { hurtCoffin(dmg); stop = true; }
+      else if (blocked(room, nx, ny, d.r - 1, d.fly)) { breakIn(nx - d.r - 2, ny - d.r - 2, nx + d.r + 2, ny + d.r + 2, () => true); stop = true; }
+      else { e.x = nx; e.y = ny; }
+      if (!e.hit && Math.hypot(p.x - e.x, p.y - e.y) < d.r + PLAYER.radius + 1) { e.hit = true; hurtPlayer(dmg, e.x - ux * 8, e.y - uy * 8, d.push ?? 0); }
+      e.tm -= dt;
+      if (stop || e.tm <= 0) { e.st = 'recover'; e.tm = d.rec; if (stop) { G.shake = Math.max(G.shake, 0.1); addFx('spark', nx, ny, 0.2, 8, '#fff'); } }
     } else if (e.st === 'recover') {
       e.tm -= dt; if (e.tm <= 0) e.st = 'chase';
     } else {
@@ -861,11 +942,24 @@ function updateEnemies(dt: number) {
       const onPlayer = e.thP >= e.thC; // 仇恨高的那邊就是目標
       const tx = onPlayer ? p.x : cx, ty = onPlayer ? p.y : cy, tr = onPlayer ? PLAYER.radius : COFFIN_R;
       const dx = tx - e.x, dy = ty - e.y, dist = Math.hypot(dx, dy) || 1;
-      if (d.shot > 0) {
-        const ang = Math.atan2(dy, dx);
-        const sn = snap8(dx, dy);
-        const err = Math.atan2(Math.sin(ang - sn * Math.PI / 4), Math.cos(ang - sn * Math.PI / 4));
-        const los = clearLine(room, e.x, e.y, tx, ty, 0, true, true); // 子彈打不打得到
+      const kind = atkKind(e.t);
+      const ang = Math.atan2(dy, dx);
+      const sn = snap8(dx, dy);
+      const err = Math.atan2(Math.sin(ang - sn * Math.PI / 4), Math.cos(ang - sn * Math.PI / 4));
+      if (d.still) {
+        // 固定不動的：只能等目標進到打得到的地方
+        if (kind === 'summon') {
+          if (G.enemies.filter(m => m.own === e.id && m.hp > 0).length < d.summon!.max) { e.st = 'windup'; e.tm = d.wind; }
+        } else if (dist <= d.far && Math.abs(err) < 0.3 && clearLine(room, e.x, e.y, tx, ty, 0, true, true)) {
+          e.dir = sn; e.st = 'windup'; e.tm = d.wind;
+        } else e.dir = sn;
+      } else if (kind === 'lob') {
+        // 投擲：不用看得到目標，進射程就丟。落點在預告開始時就定下來
+        if (dist > d.far) moveToward(e, tx, ty, spd, dt);
+        else { e.tx = tx; e.ty = ty; e.dir = sn; e.st = 'windup'; e.tm = d.wind; }
+      } else if (kind === 'shot' || kind === 'charge') {
+        // 衝撞要的是「走得過去」，射擊要的是「子彈打得到」
+        const los = kind === 'charge' ? clearLine(room, e.x, e.y, tx, ty, d.r - 1, d.fly) : clearLine(room, e.x, e.y, tx, ty, 0, true, true);
         // 太近就後退；但被逼到牆邊退不了太久（cd 很負）就照樣出手
         if (d.near > 0 && dist < d.near && e.cd > -2.5) step8(e, -dx, -dy, spd, dt);
         else if (dist > d.far || !los) moveToward(e, tx, ty, spd, dt);
@@ -889,8 +983,12 @@ function updateEnemies(dt: number) {
       const min = EDEF[a.t].r + EDEF[b.t].r;
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
       if (d < min && d > 0.01) {
-        const k = (min - d) / 2 / d;
-        a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k;
+        // 固定不動的不會被擠開，由另一隻全部讓開
+        const sa = EDEF[a.t].still ? 0 : 1, sb = EDEF[b.t].still ? 0 : 1;
+        if (!sa && !sb) continue;
+        const k = (min - d) / d;
+        a.x -= dx * k * sa / (sa + sb); a.y -= dy * k * sa / (sa + sb);
+        b.x += dx * k * sb / (sa + sb); b.y += dy * k * sb / (sa + sb);
       }
     }
     if (a.st !== 'enter') {
@@ -903,14 +1001,25 @@ function updateEnemies(dt: number) {
 function updateProjs(dt: number) {
   const room = cur(), c = cpos();
   G.projs = G.projs.filter(b => {
+    if (b.turn) { const a = b.turn * dt, cs = Math.cos(a), sn = Math.sin(a), vx = b.vx; b.vx = vx * cs - b.vy * sn; b.vy = vx * sn + b.vy * cs; }
     b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
     if (b.life <= 0) { addFx('spark', b.x, b.y, 0.15, 5, '#9cff8a'); return false; }
     // 牆和可破壞物擋子彈（可破壞物會被打壞）；坑不擋
     const tx = Math.floor(b.x / TILE), ty = Math.floor(b.y / TILE);
     if (blocksShot(tileAt(room, tx, ty))) { breakTile(tx, ty); return false; }
     if (Math.hypot(b.x - c.x, b.y - c.y) < COFFIN_R + 1) { hurtCoffin(b.dmg); return false; }
-    if (Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) return !hurtPlayer(b.dmg, b.x, b.y);
+    // 來源取子彈後方的一點，這樣推開是順著子彈飛的方向、拉近是往射手那邊
+    if (Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) return !hurtPlayer(b.dmg, b.x - b.vx, b.y - b.vy, b.push ?? 0);
     return true;
+  });
+  // 地上的持續傷害區：站在裡面每隔一段時間受傷一次
+  G.pools = G.pools.filter(o => {
+    o.life -= dt; o.tt -= dt;
+    if (o.tt <= 0) {
+      o.tt = o.tick;
+      if (Math.hypot(G.p.x - o.x, G.p.y - o.y) <= o.r + PLAYER.radius - 2) hurtPlayer(o.dmg, o.x, o.y);
+    }
+    return o.life > 0;
   });
 }
 

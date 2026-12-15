@@ -83,9 +83,21 @@ export const MIRACLE_NEED = 3; // 幾次精準 B 充滿 [佔位]
 export const AURA_R = 40;
 export const AURA_SLOW = 0.7;
 
-export type EType = 'grunt' | 'defiler' | 'spitter' | 'bat';
+export type EType = 'grunt' | 'defiler' | 'spitter' | 'bat'
+  | 'bomber' | 'fouler' | 'charger' | 'basher' | 'hooker' | 'nest' | 'barrager' | 'turret';
+/**
+ * 攻擊方式（基底）。新敵人＝挑一種基底＋換數值和顏色：
+ *   melee  近戰：預告是面前一塊區域
+ *   shot   射擊：預告是一條線，發射子彈（可以掛彈幕樣式 pattern）
+ *   lob    投擲：預告是落點的圓圈；可以隔著牆丟。lob.pool > 0 會留下持續傷害的池子
+ *   charge 衝撞：預告是帶箭頭的路徑，整隻衝過去；途中被打到會中斷
+ *   summon 召喚：原地生出別種敵人（不佔預算）
+ */
+export type AtkKind = 'melee' | 'shot' | 'lob' | 'charge' | 'summon';
+/** 彈幕樣式的代號（實作在 game.ts 的 PATTERNS，要加新樣式就在那裡加一個函式） */
+export type PatternId = 'single' | 'fan3' | 'curve2';
 /** 敵人標籤：描述這隻敵人是什麼類型（給抽選規則、聖物、之後的星星難度用） */
-export type ETag = 'melee' | 'ranged' | 'heavy' | 'light' | 'flyer';
+export type ETag = 'melee' | 'ranged' | 'heavy' | 'light' | 'flyer' | 'aoe' | 'charger' | 'control' | 'summoner' | 'barrage' | 'static';
 /**
  * 房間標籤：描述這間房的地形。開局時依大小和格局自動貼上（layout.ts 的 roomTags）。
  * tight 小房間／vast 大房間／open 幾乎沒障礙／walled 牆柱多／cover 有可破壞的掩體／pits 有坑
@@ -104,6 +116,14 @@ export const EDEF: Record<EType, {
   needs: RTag[]; // 房間要有這些標籤才會出現
   avoid: RTag[]; // 房間有其中任何一個標籤就不會出現
   likes: Partial<Record<RTag, number>>; // 房間有這個標籤時，權重乘上這個數
+  // ── 以下都可以不寫 ──
+  atk?: AtkKind;     // 攻擊方式；不寫的話 shot > 0 就是射擊，否則近戰
+  push?: number;     // 打中玩家時推開幾像素；負數＝拉過來（近戰、子彈、爆炸、衝撞都吃這個）
+  still?: boolean;   // 固定不動：不走路、不會被擊退、只會傳送進場
+  lob?: { radius: number; pool: number; tick: number }; // 投擲：落點半徑、池子留幾秒（0＝單次爆炸）、池子每幾秒傷害一次
+  charge?: { dist: number; spd: number };               // 衝撞：衝多遠、多快
+  summon?: { type: EType; n: number; max: number };     // 召喚：生哪一種、一次幾隻、場上最多幾隻
+  pattern?: PatternId; // 射擊的彈幕樣式
 }> = {
   // 偏好玩家的近戰
   grunt: { hp: 5, spd: 24, r: 6, wind: 0.95, rec: 1.0, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false, fly: false, near: 0, far: 0, shot: 0, cost: 2, tags: ['melee', 'light'], needs: [], avoid: [], likes: { tight: 1.5 } },
@@ -113,7 +133,31 @@ export const EDEF: Record<EType, {
   spitter: { hp: 4, spd: 19, r: 5, wind: 1.15, rec: 1.8, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false, fly: false, near: 36, far: 100, shot: 9, cost: 3, tags: ['ranged', 'light'], needs: [], avoid: [], likes: { vast: 1.5, pits: 1.5 } },
   // 蝙蝠：會飛越坑，射程短，要貼近才出手；血少
   bat: { hp: 3, spd: 27, r: 5, wind: 0.8, rec: 1.3, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 4, col: '#7a6cc0', minDepth: 2, weight: 2, armor: false, fly: true, near: 0, far: 50, shot: 1.15, cost: 2, tags: ['ranged', 'light', 'flyer'], needs: [], avoid: [], likes: { pits: 3 } },
+  // ── 以下是各種基底的第一隻，數值都是佔位 ──
+  // 投彈（單次爆炸，會擊退）：可以隔著牆丟
+  bomber: { hp: 4, spd: 18, r: 6, wind: 1.3, rec: 1.9, reach: 0, wid: 0, dmg: 2, thP: 6, thC: 6, col: '#d08a3a', minDepth: 3, weight: 1.5, armor: false, fly: false, near: 0, far: 84, shot: 0, cost: 3, tags: ['ranged', 'aoe'], needs: [], avoid: [], likes: { walled: 1.5 }, atk: 'lob', lob: { radius: 20, pool: 0, tick: 0 }, push: 26 },
+  // 投毒（留下持續傷害的池子，不擊退）
+  fouler: { hp: 4, spd: 18, r: 6, wind: 1.3, rec: 2.4, reach: 0, wid: 0, dmg: 1, thP: 7, thC: 4, col: '#8aa83a', minDepth: 4, weight: 1.5, armor: false, fly: false, near: 0, far: 84, shot: 0, cost: 3, tags: ['ranged', 'aoe', 'control'], needs: [], avoid: [], likes: { tight: 1.5 }, atk: 'lob', lob: { radius: 18, pool: 4.5, tick: 0.8 } },
+  // 衝撞：對齊八方向後整隻衝過來，途中打得到、打到就中斷
+  charger: { hp: 6, spd: 20, r: 7, wind: 1.0, rec: 1.5, reach: 0, wid: 0, dmg: 2, thP: 9, thC: 2, col: '#e06a8a', minDepth: 3, weight: 2, armor: false, fly: false, near: 0, far: 88, shot: 0, cost: 3, tags: ['melee', 'charger'], needs: [], avoid: [], likes: { open: 1.5, vast: 1.5 }, atk: 'charge', charge: { dist: 92, spd: 150 }, push: 18 },
+  // 擊退者：近戰，打中會把人推很遠
+  basher: { hp: 7, spd: 21, r: 7, wind: 1.1, rec: 1.2, reach: 26, wid: 20, dmg: 1, thP: 9, thC: 2, col: '#b07a50', minDepth: 4, weight: 1.5, armor: false, fly: false, near: 0, far: 0, shot: 0, cost: 3, tags: ['melee', 'control'], needs: [], avoid: [], likes: { pits: 1.5 }, push: 38 },
+  // 拉近者：射擊，打中會把人拉過去
+  hooker: { hp: 4, spd: 18, r: 5, wind: 1.1, rec: 2.0, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 2, col: '#3aa0a8', minDepth: 5, weight: 1.5, armor: false, fly: false, near: 0, far: 96, shot: 1.9, cost: 3, tags: ['ranged', 'control'], needs: [], avoid: [], likes: {}, push: -44 },
+  // 巢穴：固定不動，定期生出雜兵（生出來的不佔預算）
+  nest: { hp: 10, spd: 0, r: 8, wind: 1.6, rec: 5.0, reach: 0, wid: 0, dmg: 0, thP: 5, thC: 5, col: '#7a4a8a', minDepth: 4, weight: 1, armor: true, fly: false, near: 0, far: 0, shot: 0, cost: 5, tags: ['summoner', 'static', 'heavy'], needs: [], avoid: ['tight'], likes: { vast: 1.5 }, atk: 'summon', still: true, summon: { type: 'grunt', n: 2, max: 4 } },
+  // 彈幕：一次三發的扇形
+  barrager: { hp: 5, spd: 17, r: 6, wind: 1.25, rec: 2.2, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#c05ac0', minDepth: 5, weight: 1.5, armor: false, fly: false, near: 30, far: 92, shot: 2.4, cost: 4, tags: ['ranged', 'barrage'], needs: [], avoid: [], likes: { open: 1.5 }, pattern: 'fan3' },
+  // 固定砲台：不動，目標走進八方向的射線就開火
+  turret: { hp: 8, spd: 0, r: 7, wind: 0.9, rec: 1.7, reach: 0, wid: 0, dmg: 1, thP: 6, thC: 5, col: '#8a8a9a', minDepth: 3, weight: 1.5, armor: true, fly: false, near: 0, far: 150, shot: 3, cost: 3, tags: ['ranged', 'static'], needs: [], avoid: [], likes: { walled: 1.5 }, still: true },
 };
+export const atkKind = (t: EType): AtkKind => EDEF[t].atk ?? (EDEF[t].shot > 0 ? 'shot' : 'melee');
+
+/** 測試用：網址加 ?only=charger,turret 就只會出這幾種敵人（不管深度和房間條件） */
+export const ONLY: EType[] | null = (() => {
+  const list = (q.get('only') ?? '').split(',').filter(x => x in EDEF) as EType[];
+  return list.length ? list : null;
+})();
 
 /** 遠程敵人的子彈速度（像素／秒） */
 export const PROJ_SPEED = 55;

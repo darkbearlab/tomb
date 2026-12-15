@@ -1,4 +1,4 @@
-import { CARRY, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED } from './config';
+import { CARRY, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -203,6 +203,38 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     // 預告的最後一小段是「精準時機」：這時候按 B 有獎勵。用亮藍色標出來
     const hot = inWindow(e);
     const kw = Math.max(0, 1 - PRECISE.window / d.wind); // 精準時機從進度條的哪裡開始
+    const kind = atkKind(e.t);
+    if (kind === 'lob') {
+      // 投擲：預告畫在落點。紅圈由內往外長滿就是落地；最後一小段變藍
+      c.restore();
+      const R = d.lob!.radius;
+      c.globalAlpha = 0.16 + 0.2 * k; disc(c, e.tx, e.ty, R, '#ff503c');
+      c.globalAlpha = hot ? 0.85 : 0.6; disc(c, e.tx, e.ty, R * k, hot ? '#78e6ff' : '#ffe6c8');
+      c.globalAlpha = 1;
+      c.strokeStyle = hot ? '#fff' : d.col; c.lineWidth = 1;
+      c.beginPath(); c.arc(e.tx, e.ty, R, 0, Math.PI * 2); c.stroke();
+      continue;
+    }
+    if (kind === 'summon') {
+      // 召喚：自己身上一圈往外擴
+      c.restore();
+      c.strokeStyle = d.col; c.lineWidth = 1; c.globalAlpha = 0.8;
+      c.beginPath(); c.arc(e.x, e.y, d.r + 2 + 14 * k, 0, Math.PI * 2); c.stroke();
+      c.globalAlpha = 1;
+      continue;
+    }
+    if (kind === 'charge') {
+      // 衝撞：整條路徑＋箭頭。路徑寬度就是牠的身體
+      const len = d.charge!.dist, w = d.r * 2;
+      c.fillStyle = `rgba(255,80,60,${0.16 + 0.3 * k})`; c.fillRect(0, -w / 2, len, w);
+      c.fillStyle = hot ? 'rgba(120,230,255,0.9)' : 'rgba(255,230,200,0.6)'; c.fillRect(0, -w / 2, len * k, w);
+      c.fillStyle = hot ? '#fff' : '#ffb0a0';
+      for (const ax of [len * 0.35, len * 0.7, len]) {
+        c.beginPath(); c.moveTo(ax, 0); c.lineTo(ax - 7, -w / 2 - 2); c.lineTo(ax - 4, 0); c.lineTo(ax - 7, w / 2 + 2); c.closePath(); c.fill();
+      }
+      c.restore();
+      continue;
+    }
     if (d.shot > 0) {
       const len = Math.min(140, PROJ_SPEED * d.shot);
       c.fillStyle = hot ? 'rgba(120,230,255,0.85)' : `rgba(255,80,60,${0.15 + 0.3 * k})`;
@@ -214,6 +246,15 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       if (hot) { c.strokeStyle = '#fff'; c.lineWidth = 1; c.strokeRect(0.5, -d.wid / 2 + 0.5, d.reach - 1, d.wid - 1); }
     }
     c.restore();
+  }
+
+  // 地上的持續傷害區
+  for (const o of G.pools) {
+    const pulse = 0.22 + 0.08 * Math.sin(performance.now() / 120);
+    c.globalAlpha = Math.min(1, o.life) * pulse; disc(c, o.x, o.y, o.r, o.col);
+    c.globalAlpha = Math.min(1, o.life) * 0.7; c.strokeStyle = o.col; c.lineWidth = 1;
+    c.beginPath(); c.arc(o.x, o.y, o.r, 0, Math.PI * 2); c.stroke();
+    c.globalAlpha = 1;
   }
 
   // 聖棺
@@ -252,6 +293,16 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, e.x - 3, e.y - 5, 6, 7, ecol);
       rect(c, e.x - 9, e.y - 5 + flap, 6, 3, ecol); rect(c, e.x + 3, e.y - 5 + flap, 6, 3, ecol);
     } else rect(c, e.x - d.r, e.y - d.r, d.r * 2, d.r * 2, ecol);
+    // 色塊上的小記號，分辨是哪一種基底（之後換成 sprite）
+    const mk = '#1c1a24', ux = DX8[e.dir], uy = DY8[e.dir], kd = atkKind(e.t);
+    if (d.still && kd === 'shot') { rect(c, e.x - d.r - 1, e.y + d.r - 2, d.r * 2 + 2, 3, mk); rect(c, e.x + ux * 5 - 1.5, e.y + uy * 5 - 1.5, 3, 3, mk); rect(c, e.x + ux * 9 - 1.5, e.y + uy * 9 - 1.5, 3, 3, ecol); } // 砲台：底座＋砲管
+    else if (kd === 'summon') { rect(c, e.x - 4, e.y - 4, 8, 8, mk); rect(c, e.x - 1, e.y - 1, 2, 2, ecol); } // 巢穴：中間一個洞
+    else if (kd === 'lob') disc(c, e.x, e.y, 2.5, d.lob!.pool > 0 ? '#d8ff7a' : mk); // 投擲：身上一顆彈
+    else if (kd === 'charge') { rect(c, e.x + ux * d.r - 1 + uy * 3, e.y + uy * d.r - 1 + ux * 3, 3, 3, '#fff'); rect(c, e.x + ux * d.r - 1 - uy * 3, e.y + uy * d.r - 1 - ux * 3, 3, 3, '#fff'); } // 衝撞：前面兩支角
+    else if (d.pattern && d.pattern !== 'single') { for (const o of [-3, 0, 3]) rect(c, e.x + o - 0.5, e.y - 0.5, 2, 2, mk); } // 彈幕：三個點
+    else if ((d.push ?? 0) > 0) { c.strokeStyle = mk; c.lineWidth = 2; c.strokeRect(e.x - d.r + 1, e.y - d.r + 1, d.r * 2 - 2, d.r * 2 - 2); } // 擊退：粗框
+    else if ((d.push ?? 0) < 0) { rect(c, e.x - 3, e.y - 1, 6, 2, mk); rect(c, e.x + 1, e.y - 3, 2, 3, mk); } // 拉近：鉤子
+    if (e.st === 'charge') { c.globalAlpha = 0.35; rect(c, e.x - ux * 10 - d.r, e.y - uy * 10 - d.r, d.r * 2, d.r * 2, d.col); c.globalAlpha = 1; }
     // 目前盯著誰：白點＝玩家，金點＝聖棺
     rect(c, e.x - 1, e.y - d.r - 3, 2, 2, e.thP >= e.thC ? '#fff' : '#ffcf5a');
   }
@@ -317,7 +368,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   for (const b of G.projs) {
     const hot = projNear(b); // 快打到了：現在按 B 是精準
     if (hot) { c.strokeStyle = 'rgba(120,230,255,0.9)'; c.lineWidth = 1; c.strokeRect(b.x - 4.5, b.y - 4.5, 9, 9); }
-    rect(c, b.x - 2, b.y - 2, 4, 4, hot ? '#78e6ff' : '#9cff8a'); rect(c, b.x - 1, b.y - 1, 2, 2, '#fff');
+    rect(c, b.x - 2, b.y - 2, 4, 4, hot ? '#78e6ff' : (b.push ?? 0) < 0 ? '#5ad8e0' : '#9cff8a'); rect(c, b.x - 1, b.y - 1, 2, 2, '#fff');
   }
 
   for (const f of G.fx) {
@@ -780,3 +831,5 @@ function drawLayoutEdit(c: Ctx) {
     c.beginPath(); c.arc(b.x, b.y, b.r + 4, 0, Math.PI * 2); c.stroke();
   }
 }
+
+const DX8 = [1, 1, 0, -1, -1, -1, 0, 1], DY8 = [0, 1, 1, 1, 0, -1, -1, -1];
