@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, type RTag,
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, type RTag,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
@@ -758,16 +758,30 @@ function updatePlayer(dt: number) {
 }
 
 /** 聖棺的碰撞是長方形（半寬 7、半高 11）。用長方形，貼著它滑動時才會是直的 */
-const COFFIN_HX = 7, COFFIN_HY = 11;
-const inCoffin = (x: number, y: number, r: number, cx: number, cy: number) =>
-  Math.abs(x - cx) < COFFIN_HX + r && Math.abs(y - cy) < COFFIN_HY + r;
-
-/** 把物體推出聖棺：沿著陷入比較淺的那個軸推出去 */
-function pushOut(o: { x: number; y: number }, cx: number, cy: number, r: number) {
-  const px = COFFIN_HX + r - Math.abs(o.x - cx), py = COFFIN_HY + r - Math.abs(o.y - cy);
-  if (px <= 0 || py <= 0) return;
-  if (px < py) o.x += (o.x >= cx ? 1 : -1) * px; else o.y += (o.y >= cy ? 1 : -1) * py;
+// 聖棺的碰撞是膠囊形（兩個半圓夾一段直線）：半徑 7、中段半長 4，和畫面上 14×22 的棺材差不多。
+// 圓角讓人和敵人繞著它走時會滑過去，不會被四個角頂住。抬著往左右走時整個橫過來
+const COFFIN_CR = 7, COFFIN_SEG = 4;
+/** 從聖棺中軸上最近的點指向 (x, y) 的向量和距離 */
+function coffinGap(x: number, y: number, cx: number, cy: number) {
+  const horiz = !!G.carry && G.carry.horiz;
+  const ax = horiz ? clamp(x, cx - COFFIN_SEG, cx + COFFIN_SEG) : cx;
+  const ay = horiz ? cy : clamp(y, cy - COFFIN_SEG, cy + COFFIN_SEG);
+  const dx = x - ax, dy = y - ay;
+  return { dx, dy, d: Math.hypot(dx, dy) };
 }
+const inCoffin = (x: number, y: number, r: number, cx: number, cy: number) =>
+  coffinGap(x, y, cx, cy).d < COFFIN_CR + r;
+
+/** 把物體推出聖棺：沿著離中軸最近的方向推出去 */
+function pushOut(o: { x: number; y: number }, cx: number, cy: number, r: number) {
+  const g = coffinGap(o.x, o.y, cx, cy), need = COFFIN_CR + r;
+  if (g.d >= need) return;
+  if (g.d > 0.01) { o.x += g.dx / g.d * (need - g.d); o.y += g.dy / g.d * (need - g.d); }
+  else o.x += need; // 剛好在中軸上：隨便挑一邊
+}
+
+/** 玩家現在能不能穿過敵人：位移中（衝刺）、無敵型的無敵、以及受傷後的無敵時間 */
+const phasing = () => G.p.st === 'dash' || G.p.st === 'ghost' || G.p.inv > 0;
 
 // ───────────── 敵人 ─────────────
 
@@ -974,6 +988,23 @@ function updateEnemies(dt: number) {
   }
 
   const live = G.enemies.filter(e => e.hp > 0);
+  // 玩家對敵人：玩家永遠撞不贏，被推開的是玩家。位移或無敵中直接穿過去。
+  // 例外：持盾的聖徒舉盾時站得住，換成敵人被擋在外面。會飛的敵人不算（牠在頭上）
+  if (!phasing()) {
+    const hold = p.st === 'guard';
+    for (const e of live) {
+      if (e.st === 'wait' || e.st === 'hold' || e.st === 'spawn' || e.st === 'enter' || EDEF[e.t].fly) continue;
+      const min = EDEF[e.t].r + PLAYER.radius;
+      let dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy);
+      if (d >= min) continue;
+      if (d < 0.01) { dx = DX[(e.dir + 4) % 8]; dy = DY[(e.dir + 4) % 8]; d = Math.hypot(dx, dy); }
+      const push = Math.min(min - d, BODY.playerPush * dt);
+      if (hold && !EDEF[e.t].still && e.st !== 'charge') { e.x -= dx / d * push; e.y -= dy / d * push; }
+      else { p.x += dx / d * push; p.y += dy / d * push; }
+    }
+    solve(p, PLAYER.radius);
+  }
+  const mass = (e: Enemy) => massOf(e.t) * (e.st === 'charge' ? BODY.chargeMass : 1);
   for (let i = 0; i < live.length; i++) {
     const a = live[i];
     if (a.st === 'wait' || a.st === 'hold') continue;
@@ -983,12 +1014,13 @@ function updateEnemies(dt: number) {
       const min = EDEF[a.t].r + EDEF[b.t].r;
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
       if (d < min && d > 0.01) {
-        // 固定不動的不會被擠開，由另一隻全部讓開
-        const sa = EDEF[a.t].still ? 0 : 1, sb = EDEF[b.t].still ? 0 : 1;
-        if (!sa && !sb) continue;
+        // 依重量分配：輕的被推開比較多。固定不動的（無限重）完全不動，由另一隻全部讓開
+        const ma = mass(a), mb = mass(b);
+        if (ma === Infinity && mb === Infinity) continue;
+        const fa = ma === Infinity ? 0 : mb === Infinity ? 1 : mb / (ma + mb);
         const k = (min - d) / d;
-        a.x -= dx * k * sa / (sa + sb); a.y -= dy * k * sa / (sa + sb);
-        b.x += dx * k * sb / (sa + sb); b.y += dy * k * sb / (sa + sb);
+        a.x -= dx * k * fa; a.y -= dy * k * fa;
+        b.x += dx * k * (1 - fa); b.y += dy * k * (1 - fa);
       }
     }
     if (a.st !== 'enter') {

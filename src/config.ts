@@ -124,6 +124,7 @@ export const EDEF: Record<EType, {
   charge?: { dist: number; spd: number };               // 衝撞：衝多遠、多快
   summon?: { type: EType; n: number; max: number };     // 召喚：生哪一種、一次幾隻、場上最多幾隻
   pattern?: PatternId; // 射擊的彈幕樣式
+  mass?: number;     // 重量：互撞時輕的被推開比較多。不寫就用半徑的平方（體型越大越重）
 }> = {
   // 偏好玩家的近戰
   grunt: { hp: 5, spd: 24, r: 6, wind: 0.95, rec: 1.0, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false, fly: false, near: 0, far: 0, shot: 0, cost: 2, tags: ['melee', 'light'], needs: [], avoid: [], likes: { tight: 1.5 } },
@@ -151,6 +152,16 @@ export const EDEF: Record<EType, {
   // 固定砲台：不動，目標走進八方向的射線就開火
   turret: { hp: 8, spd: 0, r: 7, wind: 0.9, rec: 1.7, reach: 0, wid: 0, dmg: 1, thP: 6, thC: 5, col: '#8a8a9a', minDepth: 3, weight: 1.5, armor: true, fly: false, near: 0, far: 150, shot: 3, cost: 3, tags: ['ranged', 'static'], needs: [], avoid: [], likes: { walled: 1.5 }, still: true },
 };
+/** 敵人的重量。固定不動的當成無限重 */
+export const massOf = (t: EType) => EDEF[t].still ? Infinity : EDEF[t].mass ?? EDEF[t].r * EDEF[t].r;
+/**
+ * 身體碰撞的規則：
+ *   玩家永遠撞不贏敵人（被推開的是玩家）；位移中（衝刺等）和無敵時間可以穿過敵人
+ *   chargeMass  衝撞中的敵人重量乘上這個倍數，會把擋路的小兵撞開
+ *   playerPush  玩家被敵人擠開的最快速度（像素／秒）。比一般敵人走路快，所以擠不進去；
+ *               但位移結束時如果疊在敵人身上，是被順順地推出來而不是瞬間彈開
+ */
+export const BODY = { chargeMass: 4, playerPush: 110 };
 export const atkKind = (t: EType): AtkKind => EDEF[t].atk ?? (EDEF[t].shot > 0 ? 'shot' : 'melee');
 
 /** 測試用：網址加 ?only=charger,turret 就只會出這幾種敵人（不管深度和房間條件） */
