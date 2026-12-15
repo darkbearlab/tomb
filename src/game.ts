@@ -483,7 +483,8 @@ function updateEnemies(dt: number) {
         const ang = Math.atan2(dy, dx);
         const sn = snap8(dx, dy);
         const err = Math.atan2(Math.sin(ang - sn * Math.PI / 4), Math.cos(ang - sn * Math.PI / 4));
-        if (dist < 50) { e.x -= dx / dist * spd * dt; e.y -= dy / dist * spd * dt; }
+        // 太近就後退；但被逼到牆邊退不了太久（cd 很負）就照樣出手
+        if (dist < 36 && e.cd > -2.5) { e.x -= dx / dist * spd * dt; e.y -= dy / dist * spd * dt; }
         else if (dist > 100) { e.x += dx / dist * spd * dt; e.y += dy / dist * spd * dt; }
         else if (Math.abs(err) > 0.12 && e.cd > -2.5) {
           // 只能朝八方向射，所以繞著目標橫移到對得上的角度

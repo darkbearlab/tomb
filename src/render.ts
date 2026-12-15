@@ -26,10 +26,8 @@ function disc(c: Ctx, x: number, y: number, r: number, col: string) {
 function roomOrigin() {
   const { W, H, safeT, s } = view;
   const { rw, rh } = dims();
-  // 整間房間放大到貼近螢幕寬度。放大倍率取「一個房間像素 = 整數個實體像素」，
-  // 所以小房間會放得比大房間大，但都是銳利的。高度最多佔畫面約 55%。
-  const zp = Math.max(1, Math.min(Math.floor(W * s / rw), Math.floor(H * 0.55 * s / rh)));
-  const k = zp / s;
+  // 遊戲世界用全遊戲統一的倍率 view.z（見 config 的 VIEW_W），每個房間裡像素都一樣大
+  const k = view.z / s;
   const dw = rw * k, dh = rh * k;
   // 上緣要讓開 HUD：往上的門是主要的前進方向，不能被蓋住
   const cy = Math.max(safeT + 32 + dh / 2, Math.round(H * 0.34));

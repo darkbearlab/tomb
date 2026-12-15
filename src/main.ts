@@ -1,4 +1,5 @@
 import { view } from './view';
+import { VIEW_W } from './config';
 import { initInput, endFrame } from './input';
 import { update, G } from './game';
 import { render } from './render';
@@ -19,6 +20,7 @@ function resize() {
   const s = Math.max(1, Math.floor(Math.min(pw / 208, ph / 400)));
   canvas.width = pw; canvas.height = ph;
   view.dpr = dpr; view.s = s;
+  view.z = Math.max(1, Math.floor(pw / VIEW_W));
   view.W = Math.floor(pw / s); view.H = Math.floor(ph / s);
   const cs = getComputedStyle(safeEl);
   view.safeT = Math.ceil((parseFloat(cs.paddingTop) || 0) * dpr / s);

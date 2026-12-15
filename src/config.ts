@@ -13,13 +13,21 @@ export const DEPTH = num('depth', 13);
 /** 每一層深度的房間數 [佔位]，第一切片固定 3 */
 export const BREADTH = num('breadth', 3);
 
+/**
+ * 像素預算：螢幕寬度至少看得到 160 個遊戲像素（= 10 格，和 Game Boy 同寬）。
+ * 整個遊戲世界用同一個放大倍率：一個遊戲像素 = floor(螢幕實體寬 / 160) 個實體像素。
+ * iPhone 11 Pro 是 7 倍（1120 / 1125），地圖和人物的像素一樣大。
+ */
+export const VIEW_W = 160;
+/** 房間的最大尺寸（格，含牆）。寬 10 格剛好貼齊螢幕；高 12 格是按鈕上方放得下的上限 */
+export const ROOM_MAX = { w: 10, h: 12 };
+
 export type SizeK = 'S' | 'M' | 'L';
-/** 房間大小：格數（含牆）、點燈要的蠟燭數、生怪基數 [佔位] */
+/** 房間大小：格數（含牆）、點燈要的蠟燭數、生怪基數 [佔位]。長寬都用偶數，2 格寬的門才會對齊格線 */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number }> = {
-  // 畫面會依房間大小整間放大到貼近螢幕寬度（見 render.ts 的 roomOrigin）
-  S: { w: 9, h: 9, cost: 1, base: 2 },
-  M: { w: 11, h: 12, cost: 2, base: 3 },
-  L: { w: 13, h: 15, cost: 3, base: 4 },
+  S: { w: 8, h: 8, cost: 1, base: 2 },
+  M: { w: 10, h: 10, cost: 2, base: 3 },
+  L: { w: 10, h: 12, cost: 3, base: 4 },
 };
 
 // 生命以「半格」為單位
@@ -58,7 +66,7 @@ export const COMBO = {
 };
 
 export const MIRACLE_NEED = 3; // 幾次精準 B 充滿 [佔位]
-export const AURA_R = 56;
+export const AURA_R = 40;
 export const AURA_SLOW = 0.7;
 
 export type EType = 'grunt' | 'defiler' | 'spitter';
