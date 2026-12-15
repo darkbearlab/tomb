@@ -22,13 +22,13 @@ function disc(c: Ctx, x: number, y: number, r: number, col: string) {
   c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
 }
 
-/** 主畫面視窗裡，房間外的黑暗。跟著攝影機一起捲動 */
-function drawVoid(c: Ctx, vp: { y: number; w: number; h: number }, ox: number, oy: number) {
-  rect(c, 0, vp.y, vp.w, vp.h, '#07060a');
+/** 房間外的黑暗：全版鋪滿，跟著攝影機一起捲動 */
+function drawVoid(c: Ctx, ox: number, oy: number) {
+  const { W, H } = view;
   const x0 = ((ox % 32) + 32) % 32 - 32, y0 = ((oy % 32) + 32) % 32 - 32;
-  for (let y = y0; y < vp.h; y += TILE)
-    for (let x = x0; x < vp.w; x += TILE)
-      if ((Math.round((x - x0) / TILE) + Math.round((y - y0) / TILE)) & 1) rect(c, x, vp.y + y, TILE, TILE, '#0f0d15');
+  for (let y = y0; y < H; y += TILE)
+    for (let x = x0; x < W; x += TILE)
+      if ((Math.round((x - x0) / TILE) + Math.round((y - y0) / TILE)) & 1) rect(c, x, y, TILE, TILE, '#0f0d15');
 }
 
 export function render(c: Ctx) {
@@ -42,43 +42,40 @@ export function render(c: Ctx) {
   const sh = G.shake > 0 ? 2 : 0;
   const sx = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
   const sy = sh ? Math.round((Math.random() - 0.5) * 2 * sh) : 0;
-  // 主畫面視窗：只畫視窗範圍內的東西，房間依攝影機位置捲動
+  // 畫面全版、不裁切。熱區（GBA SP 螢幕的位置）只決定攝影機把哪裡對準、
+  // 以及重要的東西擺哪裡：攝影機的對準點落在熱區中心。
   const vp = viewport();
   const { rw, rh } = dims();
-  const ox = Math.round(vp.w / 2 - G.cam.x), oy = Math.round(vp.h / 2 - G.cam.y);
+  const ox = Math.round(vp.w / 2 - G.cam.x), oy = Math.round(vp.y + vp.h / 2 - G.cam.y);
+  drawVoid(c, ox, oy);
   c.save();
-  c.beginPath(); c.rect(0, vp.y, vp.w, vp.h); c.clip();
-  drawVoid(c, vp, ox, oy);
-  c.translate(ox + sx, vp.y + oy + sy);
+  c.translate(ox + sx, oy + sy);
   drawRoom(c, rw, rh);
   c.restore();
 
-  // 下一波的門在畫面外時，在視窗邊緣亮紅條提示方向
+  // 下一波的門被捲到螢幕上緣外時，在熱區上緣亮紅條提示
   const pulse = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(performance.now() / 90));
   for (const w of G.warn) {
     const d = doorPos(w.door, rw, rh);
-    const dx = d.x + ox, dy = d.y + oy;
-    c.globalAlpha = pulse;
-    if (dy < 0) rect(c, clampN(dx - 24, 0, vp.w - 48), vp.y, 48, 3, '#ff3b30');
-    else if (dy > vp.h) rect(c, clampN(dx - 24, 0, vp.w - 48), vp.y + vp.h - 3, 48, 3, '#ff3b30');
-    else if (dx < 0) rect(c, 0, vp.y + clampN(dy - 24, 0, vp.h - 48), 3, 48, '#ff3b30');
-    else if (dx > vp.w) rect(c, vp.w - 3, vp.y + clampN(dy - 24, 0, vp.h - 48), 3, 48, '#ff3b30');
-    c.globalAlpha = 1;
+    if (d.y + oy < vp.y) {
+      c.globalAlpha = pulse;
+      rect(c, clampN(d.x + ox - 24, 0, W - 48), vp.y + 24, 48, 3, '#ff3b30');
+      c.globalAlpha = 1;
+    }
   }
 
-  if (G.bullet > 0) rect(c, 0, vp.y, vp.w, vp.h, 'rgba(90,170,255,0.10)');
-  rect(c, 0, vp.y + vp.h, W, 1, '#2a2733');
+  if (G.bullet > 0) rect(c, 0, 0, W, H, 'rgba(90,170,255,0.10)');
   drawHud(c);
   if (G.banner.t > 0) {
-    const y = vp.y + 22;
+    const y = vp.y + 36;
     c.globalAlpha = Math.min(1, G.banner.t * 3);
     rect(c, W / 2 - 46, y - 8, 92, 16, 'rgba(0,0,0,0.6)');
     text(c, G.banner.s, W / 2, y, 10, '#ffe9a8', 'center');
     c.globalAlpha = 1;
   }
   if (G.phase === 'prep' && G.prompt && G.screen === 'play') {
-    const y = vp.y + vp.h + 42;
-    rect(c, 6, y - 9, W - 12, 18, 'rgba(255,255,255,0.08)');
+    const y = vp.y + vp.h + 12; // 熱區下緣外側：次要資訊
+    rect(c, 6, y - 9, W - 12, 18, 'rgba(0,0,0,0.6)');
     text(c, G.prompt, W / 2, y, 9, '#fff', 'center');
   }
   drawControls(c);
@@ -242,10 +239,13 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
 
 function drawHud(c: Ctx) {
   const run = G.run!;
-  // 系統區：主畫面視窗的正下方
+  // 血條等資訊貼在熱區的上緣
   const { W } = view;
   const vp = viewport();
-  const y = vp.y + vp.h + 8;
+  const y = vp.y + 3;
+  // 只在左右兩角墊底色，中間留空：往上的門在正中央，不能被蓋住
+  rect(c, 0, y - 3, 60, 25, 'rgba(0,0,0,0.5)');
+  rect(c, W - 86, y - 3, 86, 25, 'rgba(0,0,0,0.5)');
   for (let i = 0; i < PLAYER_HP / 2; i++) {
     const x = 6 + i * 10, v = run.hp - i * 2;
     rect(c, x, y, 8, 7, '#3a1b1e');

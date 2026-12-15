@@ -90,8 +90,10 @@ function resetRoomState() {
 }
 
 /**
- * 攝影機：平常對著聖棺（房間中央）。房間比視窗大時，玩家走出中央的死區，
- * 攝影機才跟著推過去，並且不會超出房間邊界。snap = 換房間時直接到位。
+ * 攝影機：對準點會被畫在熱區（GBA SP 螢幕的位置）的中心。畫面本身是全版的，
+ * 熱區不裁切任何東西。玩家在熱區內移動時鏡頭不動；走到離熱區邊緣 CAM.margin
+ * 以內，鏡頭才跟著推，讓玩家留在熱區裡。房間比熱區小就固定對著房間中央。
+ * snap = 換房間時直接到位。
  */
 function updateCam(dt: number, snap = false) {
   const { rw, rh } = dims();
@@ -103,8 +105,8 @@ function updateCam(dt: number, snap = false) {
     return clamp(t, v / 2, size - v / 2);
   };
   if (snap) { cam.tx = rw / 2; cam.ty = rh / 2; }
-  cam.tx = axis(p.x, cam.tx, rw, view.W, view.W * CAM.dzX);
-  cam.ty = axis(p.y, cam.ty, rh, VIEW_H, VIEW_H * CAM.dzY);
+  cam.tx = axis(p.x, cam.tx, rw, view.W, view.W / 2 - CAM.margin);
+  cam.ty = axis(p.y, cam.ty, rh, VIEW_H, VIEW_H / 2 - CAM.margin);
   const k = snap ? 1 : Math.min(1, dt * CAM.ease);
   cam.x += (cam.tx - cam.x) * k;
   cam.y += (cam.ty - cam.y) * k;
