@@ -1,6 +1,6 @@
 import {
-  TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, HEAL, SWINGS, COMBO, MIRACLE_NEED,
-  AURA_R, AURA_SLOW, EDEF, EType, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED,
+  TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
+  AURA_R, EDEF, EType, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED,
 } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
@@ -8,17 +8,21 @@ import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx } from './map';
 import { saveRun, loadRun, clearRun } from './save';
-import { RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS } from './relics';
+import {
+  RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
+  saintDef, coffinDef, BKind, BCFG, AURA,
+} from './relics';
 
 export type Screen = 'title' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'over' | 'win' | 'revive';
 export type Phase = 'intro' | 'combat' | 'prep';
-type PState = 'idle' | 'swing' | 'dash' | 'charge';
+type PState = 'idle' | 'swing' | 'dash' | 'charge' | 'guard' | 'ghost' | 'stagger';
 type EState = 'hold' | 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun';
 
 export interface Enemy {
   t: EType; x: number; y: number; hp: number; st: EState; tm: number; dir: number;
   thP: number; thC: number; tx: number; ty: number; kx: number; ky: number; flash: number; cd: number;
   md: number; // 目前的移動方向（八方向），-1 = 還沒決定
+  bt: number; // 在焚香光環裡累積的時間
 }
 export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
@@ -44,6 +48,10 @@ export const G = {
   p: {
     x: 0, y: 0, dir: 2, st: 'idle' as PState, t: 0, step: 0, endAt: -9, buf: 0, hitDone: false,
     inv: 0, dashCd: 0, ddir: 0, precise: false, holdT: 0, chargeT: 0, cued: false, cueT: 0,
+    bAt: -9,   // B 按下的時間（防禦型判斷精準用）
+    stagT: 0,  // 破綻／被震開的剩餘時間
+    emp: 0,    // 強化型態剩餘時間（無敵型）
+    mendT: 0,  // 慈愛光環的回血計時
   },
   enemies: [] as Enemy[], projs: [] as Proj[], fx: [] as Fx[],
   waves: [] as Wave[], waveIdx: -1, gap: 0, gapOn: false, introT: 0,
@@ -74,6 +82,12 @@ export function recalc() {
 }
 export const miracleNeed = () => clamp(MIRACLE_NEED + G.mods.need, 1, 6);
 export const auraR = () => AURA_R * G.mods.aura;
+export const saint = () => saintDef(G.run ? G.run.saintId : SAINTS[G.pick.saint].id);
+export const coffin = () => coffinDef(G.run ? G.run.coffinId : COFFINS[G.pick.coffin].id);
+export const coffinMax = () => coffin().hp;
+/** 光環內敵人的速度倍率：只有緩速聖棺有基本效果，聖物的修正對每具聖棺都有效 */
+export const auraSlow = () => clamp((coffin().aura === 'slow' ? AURA.slow : 1) + G.mods.auraSlow, 0.3, 1);
+export const empowered = () => G.p.emp > 0;
 const healAmt = () => Math.max(1, HEAL + G.mods.heal);
 
 /** 聖物畫面每一列的位置（畫面和點擊判定共用） */
@@ -120,6 +134,7 @@ function resetRoomState() {
   G.bullet = 0; G.hitstop = 0; G.gapOn = false; G.prompt = '';
   const p = G.p;
   p.st = 'idle'; p.step = 0; p.buf = 0; p.inv = 0; p.dashCd = 0; p.holdT = 0; p.endAt = -9;
+  p.stagT = 0; p.emp = 0; p.mendT = 0;
 }
 
 /**
@@ -251,7 +266,7 @@ function mkEnemy(t: EType, x: number, y: number, st: EState, tm: number, tx = x,
   const d = EDEF[t];
   const depth = cur().row + 1;
   return {
-    t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0, md: -1,
+    t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0, md: -1, bt: 0,
     hp: Math.round(d.hp * (1 + 0.12 * (depth - 1))),
     thP: d.thP, thC: d.thC,
   };
@@ -331,21 +346,119 @@ function gameOver(why: string) {
 
 // ───────────── 傷害 ─────────────
 
+/** 精準 B 成功的共通演出：停頓、閃白、神蹟充能 +1（三種角色都一樣） */
+function preciseFx(col: string) {
+  const p = G.p;
+  G.hitstop = 0.09; G.flash = 0.16;
+  G.run!.charge = Math.min(miracleNeed(), G.run!.charge + 1);
+  addFx('ring', p.x, p.y, 0.35, 26, col);
+  sfx.precise();
+}
+
+/**
+ * 三種 B 鍵。每一種掛三個鉤子：
+ *   press  按下 B 的瞬間
+ *   onHit  玩家被打到時先問它：'pass' 攻擊穿過去（沒打到）、'block' 被擋下（攻擊消失）、null 照常受傷
+ * 持續中的行為（移動、結束）在 updatePlayer 的狀態機裡。
+ */
+const B_KITS: Record<BKind, { press(): void; onHit(dmg: number, fx: number, fy: number): 'pass' | 'block' | null }> = {
+  dash: {
+    press() {
+      const p = G.p;
+      if (p.dashCd > 0 || p.st === 'dash') return;
+      p.st = 'dash'; p.t = 0; p.step = 0; p.precise = false;
+      p.ddir = input.dir >= 0 ? input.dir : p.dir;
+      p.dir = p.ddir;
+      sfx.dash();
+    },
+    onHit() {
+      const p = G.p;
+      if (p.st !== 'dash') return null;
+      // 用衝刺的無敵閃過攻擊 = 精準 B → 子彈時間
+      if (!p.precise) {
+        p.precise = true;
+        G.bullet = Math.max(0.6, PLAYER.bulletTime + G.mods.bullet);
+        preciseFx('#9fe8ff');
+      }
+      p.inv = Math.max(p.inv, 0.3);
+      return 'pass';
+    },
+  },
+  guard: {
+    press() {
+      const p = G.p;
+      if (p.st === 'stagger' || p.st === 'guard') return;
+      p.st = 'guard'; p.t = 0; p.step = 0; p.bAt = G.now;
+      if (input.dir >= 0) p.dir = input.dir;
+      sfx.cue();
+    },
+    onHit(dmg, fx, fy) {
+      const p = G.p, c = BCFG.guard;
+      if (p.st !== 'guard') return null;
+      // 只擋得住正面（面向的方向和左右各一格）
+      const from = snap8(fx - p.x, fy - p.y);
+      const diff = Math.min((from - p.dir + 8) % 8, (p.dir - from + 8) % 8);
+      if (diff > 1) return null;
+      if (G.now - p.bAt <= c.precise) {
+        // 剛舉盾就擋到 = 精準 B → 一閃：對正面的敵人高傷害反擊
+        preciseFx('#ffe08a');
+        const ux = DX[p.dir], uy = DY[p.dir];
+        for (const e of G.enemies) {
+          const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
+          if (d > c.counterReach + EDEF[e.t].r) continue;
+          if (d > 8 && (dx * ux + dy * uy) / d < 0.2) continue;
+          damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8);
+        }
+        addFx('slash', p.x + ux * 18, p.y + uy * 18, 0.18, 22, '#fff3c4', p.dir);
+        p.inv = Math.max(p.inv, 0.4); p.st = 'idle'; p.endAt = -9;
+        sfx.heavy();
+      } else if (dmg >= 2) {
+        // 重擊擋得住，但會被震開，露出破綻
+        p.st = 'stagger'; p.stagT = c.breakStun;
+        const kd = snap8(p.x - fx, p.y - fy);
+        p.x += DX[kd] * 8; p.y += DY[kd] * 8;
+        G.shake = Math.max(G.shake, 0.15); sfx.coffin();
+      } else {
+        const kd = snap8(p.x - fx, p.y - fy);
+        p.x += DX[kd] * 3; p.y += DY[kd] * 3;
+        addFx('spark', p.x + DX[p.dir] * 6, p.y + DY[p.dir] * 6, 0.15, 6, '#ffe08a');
+        sfx.deny();
+      }
+      return 'block';
+    },
+  },
+  ghost: {
+    press() {
+      const p = G.p;
+      if (p.dashCd > 0 || p.st === 'ghost' || p.st === 'stagger') return;
+      p.st = 'ghost'; p.t = 0; p.step = 0; p.precise = false;
+      sfx.dash();
+    },
+    onHit() {
+      const p = G.p, c = BCFG.ghost, run = G.run!;
+      if (p.st !== 'ghost') return null;
+      // 無敵中被打到 = 精準 B → 代幣 +1，集滿直接進入強化型態
+      if (!p.precise) {
+        p.precise = true;
+        preciseFx('#e0a0ff');
+        run.tokens++;
+        if (run.tokens >= c.tokens) {
+          run.tokens = 0; p.emp = c.empTime; p.inv = Math.max(p.inv, c.empInv);
+          addFx('ring', p.x, p.y, 0.5, 60, '#e0a0ff');
+          banner('強化型態', 1.2); sfx.miracle();
+        }
+      }
+      p.inv = Math.max(p.inv, 0.3);
+      return 'pass';
+    },
+  },
+};
+
+/** 回傳 true = 這次攻擊被用掉了（打中或被擋下）；false = 沒打到，攻擊繼續存在 */
 function hurtPlayer(dmg: number, fromX: number, fromY: number): boolean {
   const p = G.p;
-  if (p.st === 'dash') {
-    // 用衝刺的無敵閃過攻擊 = 精準 B
-    if (!p.precise) {
-      p.precise = true;
-      G.bullet = Math.max(0.6, PLAYER.bulletTime + G.mods.bullet);
-      G.hitstop = 0.09; G.flash = 0.16;
-      G.run!.charge = Math.min(miracleNeed(), G.run!.charge + 1);
-      addFx('ring', p.x, p.y, 0.35, 26, '#9fe8ff');
-      sfx.precise();
-    }
-    p.inv = Math.max(p.inv, 0.3);
-    return false;
-  }
+  const r = B_KITS[saint().b].onHit(dmg, fromX, fromY);
+  if (r) return r === 'block';
   if (p.inv > 0) return false;
   G.run!.hp -= dmg;
   p.inv = PLAYER.hurtInv * G.mods.inv;
@@ -365,12 +478,13 @@ function hurtCoffin(dmg: number) {
   if (G.run!.coffin <= 0) gameOver('聖棺的燭火熄滅了');
 }
 
-function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, stun = 0.25) {
+/** quiet = 光環的持續傷害：不擊退、不累積仇恨 */
+function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, stun = 0.25, quiet = false) {
   if (e.st === 'hold' || e.st === 'wait' || e.st === 'spawn' || e.hp <= 0) return false;
   e.hp -= dmg;
   e.flash = 0.12;
-  e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
-  if (!(EDEF[e.t].armor && dmg < 2)) {
+  if (!quiet) e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
+  if (!quiet && !(EDEF[e.t].armor && dmg < 2)) {
     const kd = snap8(kx, ky); // 擊退也只走八方向
     e.st = 'stun'; e.tm = stun; e.kx = DX[kd] * kb; e.ky = DY[kd] * kb; e.md = -1;
   }
@@ -413,7 +527,7 @@ function beginSwing(step: number) {
 
 function applySwing(step: number) {
   const p = G.p;
-  const sw = SWINGS[step]!;
+  const sw = saint().swings[step]!;
   const ux = DX[p.dir], uy = DY[p.dir];
   let hits = 0;
   for (const e of G.enemies) {
@@ -421,7 +535,8 @@ function applySwing(step: number) {
     const d = Math.hypot(dx, dy) || 1;
     if (d > sw.reach * G.mods.reach + EDEF[e.t].r) continue;
     if (sw.arc < 6 && d > 8 && Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) > sw.arc / 2) continue;
-    const dmg = step >= 3 ? Math.max(1, sw.dmg + G.mods.heavy) : sw.dmg; // 收尾、重擊、突刺
+    const dmg = (step >= 3 ? Math.max(1, sw.dmg + G.mods.heavy) : sw.dmg) // 收尾、重擊、突刺
+      + (empowered() ? BCFG.ghost.empDmg : 0);
     if (damageEnemy(e, dmg, dx / d, dy / d, sw.kb)) hits++;
   }
   if (hits) { G.hitstop = step >= 3 ? 0.07 : 0.04; G.shake = Math.max(G.shake, step >= 3 ? 0.12 : 0.05); sfx.hit(); }
@@ -431,7 +546,10 @@ function updatePlayer(dt: number) {
   const p = G.p;
   const combat = G.phase !== 'prep';
   const run = G.run!;
-  const speed = PLAYER.speed * G.mods.move;
+  const sd = saint();
+  const emp = empowered();
+  const speed = PLAYER.speed * sd.speed * G.mods.move * (emp ? BCFG.ghost.empMove : 1);
+  if (combat && p.emp > 0) p.emp -= dt;
   p.inv -= dt; p.dashCd -= dt; p.buf -= dt; p.cueT -= dt;
   p.holdT = input.a ? p.holdT + dt : 0;
 
@@ -440,12 +558,7 @@ function updatePlayer(dt: number) {
     castMiracle();
     return;
   }
-  if (input.bP && p.dashCd <= 0 && p.st !== 'dash') {
-    p.st = 'dash'; p.t = 0; p.step = 0; p.precise = false;
-    p.ddir = input.dir >= 0 ? input.dir : p.dir;
-    p.dir = p.ddir;
-    sfx.dash();
-  }
+  if (input.bP) B_KITS[sd.b].press();
   if (combat && input.aP) p.buf = COMBO.buffer;
 
   let mx = 0, my = 0;
@@ -453,9 +566,24 @@ function updatePlayer(dt: number) {
     p.t += dt;
     mx = DX[p.ddir] * PLAYER.dashSpeed; my = DY[p.ddir] * PLAYER.dashSpeed;
     if (p.t >= PLAYER.dashTime) { p.st = 'idle'; p.dashCd = PLAYER.dashCd * G.mods.dashCd; p.endAt = -9; }
+  } else if (p.st === 'guard') {
+    // 舉盾：放開 B 就收起來。可以轉向、慢慢移動
+    if (!input.b) p.st = 'idle';
+    else if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * speed * BCFG.guard.move; my = DY[p.dir] * speed * BCFG.guard.move; }
+  } else if (p.st === 'ghost') {
+    // 無敵窗口很短；沒有東西打過來就是按空，露出破綻
+    p.t += dt;
+    if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * speed * 0.6; my = DY[p.dir] * speed * 0.6; }
+    if (p.t >= BCFG.ghost.time) {
+      p.dashCd = BCFG.ghost.cd * G.mods.dashCd; p.endAt = -9;
+      if (p.precise) p.st = 'idle'; else { p.st = 'stagger'; p.stagT = BCFG.ghost.whiff; }
+    }
+  } else if (p.st === 'stagger') {
+    p.stagT -= dt;
+    if (p.stagT <= 0) p.st = 'idle';
   } else if (p.st === 'swing') {
-    const sw = SWINGS[p.step]!;
-    p.t += dt * G.mods.atkSpd;
+    const sw = sd.swings[p.step]!;
+    p.t += dt * G.mods.atkSpd * (emp ? BCFG.ghost.empAtk : 1);
     if (p.t < 0.1) { mx = DX[p.dir] * 40; my = DY[p.dir] * 40; }
     if (!p.hitDone && p.t >= sw.hit) { p.hitDone = true; applySwing(p.step); }
     if (p.buf > 0 && p.step < 3 && p.t >= sw.dur * COMBO.cancel) beginSwing(p.step + 1);
@@ -581,7 +709,13 @@ function updateEnemies(dt: number) {
     }
     if (e.st === 'wait') { e.tm -= dt; if (e.tm <= 0) e.st = 'enter'; continue; }
     if (e.st === 'spawn') { e.tm -= dt; if (e.tm <= 0) e.st = 'chase'; continue; }
-    const spd = d.spd * (Math.hypot(e.x - cx, e.y - cy) < auraR() ? clamp(AURA_SLOW + G.mods.auraSlow, 0.3, 1) : 1);
+    const inAura = Math.hypot(e.x - cx, e.y - cy) < auraR();
+    const spd = d.spd * (inAura ? auraSlow() : 1);
+    // 焚香聖棺：光環內的敵人每隔一段時間受傷
+    if (inAura && coffin().aura === 'burn') {
+      e.bt += dt;
+      if (e.bt >= AURA.burnEvery) { e.bt = 0; damageEnemy(e, AURA.burnDmg, 0, 0, 0, 0, true); addFx('spark', e.x, e.y - 4, 0.25, 6, '#ff8a5a'); }
+    }
 
     if (e.st === 'enter') {
       const dx = e.tx - e.x, dy = e.ty - e.y, dist = Math.hypot(dx, dy);
@@ -658,6 +792,14 @@ function updateProjs(dt: number) {
 // ───────────── 階段流程 ─────────────
 
 function updateFlow(dt: number) {
+  // 慈愛聖棺：戰鬥中站在光環裡緩慢回復愛心
+  if (G.phase === 'combat' && coffin().aura === 'mend') {
+    const { rw, rh } = dims(), p = G.p, run = G.run!;
+    if (Math.hypot(p.x - rw / 2, p.y - rh / 2) < auraR() && run.hp < PLAYER_HP) {
+      p.mendT += dt;
+      if (p.mendT >= AURA.mendEvery) { p.mendT = 0; run.hp++; addFx('ring', p.x, p.y, 0.4, 14, '#8ae0a0'); sfx.pickup(); }
+    }
+  }
   if (G.phase === 'intro') {
     G.introT -= dt;
     if (G.introT <= 0) { G.phase = 'combat'; G.waveIdx = 0; G.warn = []; spawnWave(G.waves[0]); }
@@ -680,7 +822,7 @@ function prepTick() {
     if (Math.hypot(it.x - p.x, it.y - p.y) > 10) return true;
     if (it.t === 'candle') run.candles++;
     else if (it.t === 'heart') { if (run.hp >= PLAYER_HP) return true; run.hp = Math.min(PLAYER_HP, run.hp + healAmt()); }
-    else { if (run.coffin >= COFFIN_HP) return true; run.coffin = Math.min(COFFIN_HP, run.coffin + healAmt()); }
+    else { if (run.coffin >= coffinMax()) return true; run.coffin = Math.min(coffinMax(), run.coffin + healAmt()); }
     sfx.pickup(); changed = true;
     return false;
   });
@@ -877,6 +1019,14 @@ function layoutTick() {
   } else if (G.drag) { G.drag = null; saveSettings(); }
 }
 
+/** 選擇畫面：推左右，或點卡片的左右兩側來切換。回傳 -1、0、1 */
+function pickNav(): number {
+  if (G.nav === 0) return 1;
+  if (G.nav === 4) return -1;
+  if (input.tapP) return input.downX < view.W * 0.3 ? -1 : input.downX > view.W * 0.7 ? 1 : 0;
+  return 0;
+}
+
 // ───────────── 主更新 ─────────────
 
 export function update(dt: number) {
@@ -900,14 +1050,14 @@ export function update(dt: number) {
   }
   if (g.screen === 'saint') {
     // 目前只有一位聖人，左右切換先留著
-    if (g.nav === 0) g.pick.saint = (g.pick.saint + 1) % SAINTS.length;
-    else if (g.nav === 4) g.pick.saint = (g.pick.saint + SAINTS.length - 1) % SAINTS.length;
+    const d = pickNav();
+    if (d) { g.pick.saint = (g.pick.saint + d + SAINTS.length) % SAINTS.length; sfx.cue(); }
     if (ok) go('coffin'); else if (input.bP) go('title');
     return;
   }
   if (g.screen === 'coffin') {
-    if (g.nav === 0) g.pick.coffin = (g.pick.coffin + 1) % COFFINS.length;
-    else if (g.nav === 4) g.pick.coffin = (g.pick.coffin + COFFINS.length - 1) % COFFINS.length;
+    const d = pickNav();
+    if (d) { g.pick.coffin = (g.pick.coffin + d + COFFINS.length) % COFFINS.length; sfx.cue(); }
     if (ok) { sfx.door(); startNew(); } else if (input.bP) go('saint');
     return;
   }

@@ -12,6 +12,7 @@ export function loadRun(): Run | null {
     const s = localStorage.getItem(KEY);
     if (!s) return null;
     const r = JSON.parse(s) as Run;
+    if (r && typeof r.tokens !== 'number') r.tokens = 0; // 舊存檔沒有這一欄
     return r && r.v === 2 && Array.isArray(r.rooms) && Array.isArray(r.relics) ? r : null;
   } catch { return null; }
 }

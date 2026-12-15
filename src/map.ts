@@ -1,5 +1,5 @@
 import { SIZES, SizeK, PLAYER_HP, COFFIN_HP } from './config';
-import type { Held } from './relics';
+import { Held, coffinDef } from './relics';
 
 export type Dir4 = 'n' | 'e' | 's' | 'w';
 export const OPP: Record<Dir4, Dir4> = { n: 's', s: 'n', e: 'w', w: 'e' };
@@ -33,6 +33,7 @@ export interface Run {
   coffin: number;
   candles: number;
   charge: number;
+  tokens: number; // 無敵型的代幣
 }
 
 const rnd = Math.random;
@@ -92,7 +93,7 @@ export function newRun(depth: number, breadth: number, saintId = 'dash', coffinI
     const pool = side.length ? side : band;
     pool[Math.floor(rnd() * pool.length)].font = 1;
   }
-  return { v: 2, saintId, coffinId, relics: [], depth, breadth, rooms, cur: start.id, hp: PLAYER_HP, coffin: COFFIN_HP, candles: 0, charge: 0 };
+  return { v: 2, saintId, coffinId, relics: [], depth, breadth, rooms, cur: start.id, hp: PLAYER_HP, coffin: coffinDef(coffinId).hp, candles: 0, charge: 0, tokens: 0 };
 }
 
 /** 從 from 出發，只經過已開啟的房間，算出到各房間的距離，以及第一步要走的門 */

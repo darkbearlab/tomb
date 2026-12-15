@@ -63,20 +63,87 @@ export const relicText = (h: Held) => {
   return h.washed ? d.blessText : `詛咒：${d.curseText}`;
 };
 
-// ───────────── 聖人與聖棺（目前各只有一個）─────────────
+// ───────────── 聖人 ─────────────
+// 每位聖人掛自己的一組攻擊（swings）和 B 鍵種類（b）。戰鬥引擎只認這份定義，
+// 之後要加新角色或新的攻擊方式，在這裡加一筆、必要時在 game.ts 的 B_KITS 加一種 B 就好。
 
-export interface SaintDef { id: string; name: string; type: string; lines: string[] }
+/** 一下揮擊：dur 總長、hit 第幾秒判定、reach 距離、arc 弧度（≥6 是整圈）、dmg 傷害、kb 擊退 */
+export interface Swing { dur: number; hit: number; reach: number; arc: number; dmg: number; kb: number }
+/** 連段表：1、2 普通；3 收尾；4 停頓後的重擊；5 蓄力突刺。索引 0 不用 */
+export type SwingSet = [null, Swing, Swing, Swing, Swing, Swing];
+export type BKind = 'dash' | 'guard' | 'ghost';
+
+export interface SaintDef {
+  id: string; name: string; type: string; lines: string[];
+  b: BKind; bLabel: string;
+  col: string;   // 色塊顏色
+  speed: number; // 移動速度倍率
+  swings: SwingSet;
+}
+
 export const SAINTS: SaintDef[] = [
   {
-    id: 'dash', name: '疾行的聖徒', type: '衝刺型',
-    lines: ['B：衝刺', '精準衝刺：子彈時間', '預設神蹟：聖光（全場傷害與暈眩）'],
+    id: 'dash', name: '疾行的聖徒', type: '衝刺型', b: 'dash', bLabel: '衝刺', col: '#4a8fe0', speed: 1,
+    lines: ['B：衝刺，衝刺中無敵', '精準衝刺：子彈時間（敵人變慢）', '攻擊均衡。適合到門口攔截'],
+    swings: [null,
+      { dur: 0.28, hit: 0.09, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
+      { dur: 0.28, hit: 0.09, reach: 24, arc: 1.9, dmg: 1, kb: 40 },
+      { dur: 0.42, hit: 0.12, reach: 28, arc: 2.6, dmg: 2, kb: 110 },
+      { dur: 0.52, hit: 0.16, reach: 30, arc: 6.3, dmg: 3, kb: 130 },
+      { dur: 0.36, hit: 0.08, reach: 46, arc: 0.7, dmg: 4, kb: 150 }],
+  },
+  {
+    id: 'guard', name: '持盾的聖徒', type: '防禦型', b: 'guard', bLabel: '防禦', col: '#d0a24a', speed: 0.92,
+    lines: ['B：按住舉盾，擋下正面的攻擊', '精準防禦：一閃（高傷害反擊）', '攻擊慢而重。擋重擊會被震開'],
+    swings: [null,
+      { dur: 0.34, hit: 0.12, reach: 26, arc: 2.2, dmg: 1, kb: 70 },
+      { dur: 0.34, hit: 0.12, reach: 26, arc: 2.2, dmg: 2, kb: 70 },
+      { dur: 0.5, hit: 0.16, reach: 30, arc: 2.8, dmg: 3, kb: 140 },
+      { dur: 0.62, hit: 0.2, reach: 32, arc: 6.3, dmg: 4, kb: 150 },
+      { dur: 0.42, hit: 0.1, reach: 44, arc: 0.8, dmg: 5, kb: 170 }],
+  },
+  {
+    id: 'ghost', name: '殉身的聖徒', type: '無敵型', b: 'ghost', bLabel: '無敵', col: '#b060c8', speed: 1.05,
+    lines: ['B：短暫無敵，冷卻長，按空會露出破綻', '精準無敵：累積代幣，集滿 3 個進入強化型態', '攻擊快而輕。高風險、高報酬'],
+    swings: [null,
+      { dur: 0.22, hit: 0.07, reach: 22, arc: 1.8, dmg: 1, kb: 30 },
+      { dur: 0.22, hit: 0.07, reach: 22, arc: 1.8, dmg: 1, kb: 30 },
+      { dur: 0.34, hit: 0.1, reach: 26, arc: 2.4, dmg: 2, kb: 90 },
+      { dur: 0.44, hit: 0.14, reach: 28, arc: 6.3, dmg: 2, kb: 110 },
+      { dur: 0.3, hit: 0.07, reach: 48, arc: 0.6, dmg: 3, kb: 130 }],
   },
 ];
+export const saintDef = (id: string) => SAINTS.find(x => x.id === id) ?? SAINTS[0];
 
-export interface CoffinDef { id: string; name: string; saint: string; lines: string[] }
+/** B 鍵的數值 [佔位] */
+export const BCFG = {
+  guard: { move: 0.35, precise: 0.2, counterDmg: 4, counterReach: 40, breakStun: 0.6 },
+  ghost: { time: 0.3, cd: 1.0, whiff: 0.3, tokens: 3, empTime: 7, empInv: 1.0, empMove: 1.25, empAtk: 1.35, empDmg: 1 },
+};
+
+// ───────────── 聖棺 ─────────────
+// 光環越強，耐久越低。hp 以半格為單位。
+
+export type AuraKind = 'slow' | 'burn' | 'mend';
+export interface CoffinDef {
+  id: string; name: string; saint: string; lines: string[];
+  hp: number; aura: AuraKind; col: string;
+}
 export const COFFINS: CoffinDef[] = [
   {
-    id: 'slow', name: '靜默聖棺', saint: '靜默的聖徒',
-    lines: ['棺中安息：靜默的聖徒', '光環：範圍內的敵人變慢', '燭火 6 盞'],
+    id: 'slow', name: '靜默聖棺', saint: '靜默的聖徒', hp: 12, aura: 'slow', col: '#ffdc8c',
+    lines: ['光環：範圍內的敵人變慢', '燭火 6 盞（耐久高）', '控場，好守'],
+  },
+  {
+    id: 'burn', name: '焚香聖棺', saint: '焚香的聖徒', hp: 8, aura: 'burn', col: '#ff8a5a',
+    lines: ['光環：範圍內的敵人持續受傷', '燭火 4 盞（耐久低）', '把敵人引到棺邊打'],
+  },
+  {
+    id: 'mend', name: '慈愛聖棺', saint: '慈愛的聖徒', hp: 10, aura: 'mend', col: '#8ae0a0',
+    lines: ['光環：戰鬥中站在裡面緩慢回復愛心', '燭火 5 盞', '用血換時機'],
   },
 ];
+export const coffinDef = (id: string) => COFFINS.find(x => x.id === id) ?? COFFINS[0];
+
+/** 光環的數值 [佔位] */
+export const AURA = { slow: 0.7, burnEvery: 2.2, burnDmg: 1, mendEvery: 7 };

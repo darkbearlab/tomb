@@ -1,8 +1,9 @@
-import { TILE, SIZES, PLAYER, PLAYER_HP, COFFIN_HP, SWINGS, COMBO, MIRACLE_NEED, AURA_R, AURA_SLOW, HEAL, EDEF } from './config';
+import { TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis } from './input';
-import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS } from './game';
-import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS } from './relics';
+import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
+  saint, coffin, coffinMax, auraSlow, empowered } from './game';
+import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
 import { Dir4, desecration } from './map';
 
@@ -138,9 +139,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   }
 
   // 聖棺光環
-  disc(c, rw / 2, rh / 2, auraR(), 'rgba(255,220,140,0.07)');
-  c.strokeStyle = 'rgba(255,220,140,0.22)'; c.lineWidth = 1;
+  c.globalAlpha = 0.08; disc(c, rw / 2, rh / 2, auraR(), coffin().col); c.globalAlpha = 0.3;
+  c.strokeStyle = coffin().col; c.lineWidth = 1;
   c.beginPath(); c.arc(rw / 2, rh / 2, auraR(), 0, Math.PI * 2); c.stroke();
+  c.globalAlpha = 1;
 
   // 燈台
   rect(c, TILE * 1.75 - 5, TILE * 1.75 - 5, 10, 10, '#55504a');
@@ -184,6 +186,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   const cf = G.coffinFlash > 0;
   rect(c, rw / 2 - 7, rh / 2 - 11, 14, 22, cf ? '#fff' : '#8a6a3a');
   rect(c, rw / 2 - 5, rh / 2 - 9, 10, 18, cf ? '#fff' : '#c9a84a');
+  rect(c, rw / 2 - 5, rh / 2 + 6, 10, 3, cf ? '#fff' : coffin().col); // 底部一條顏色：哪一具聖棺
   rect(c, rw / 2 - 1, rh / 2 - 6, 2, 10, '#5a4320');
   rect(c, rw / 2 - 3, rh / 2 - 3, 6, 2, '#5a4320');
 
@@ -207,7 +210,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   const p = G.p;
   const blink = p.inv > 0 && p.st !== 'dash' && Math.floor(performance.now() / 60) % 2 === 0;
   if (p.st === 'swing') {
-    const sw = SWINGS[p.step]!;
+    const sw = saint().swings[p.step]!;
     const k = p.t / sw.dur;
     const a = p.dir * Math.PI / 4;
     c.fillStyle = `rgba(255,255,255,${0.5 * (1 - k)})`;
@@ -222,8 +225,20 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, p.x - 5 - DX[p.ddir] * 20, p.y - 6 - DY[p.ddir] * 20, 10, 12, 'rgba(120,200,255,0.18)');
   }
   if (!blink) {
-    const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : '#4a8fe0';
+    const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : p.st === 'stagger' ? '#6b6680' : saint().col;
+    if (empowered()) { // 強化型態：身上有一圈光
+      c.globalAlpha = 0.35 + 0.25 * Math.sin(performance.now() / 80);
+      rect(c, p.x - 8, p.y - 9, 16, 18, '#e0a0ff'); c.globalAlpha = 1;
+    }
+    if (p.st === 'ghost') c.globalAlpha = 0.45;
     rect(c, p.x - 5, p.y - 6, 10, 12, col);
+    c.globalAlpha = 1;
+    if (p.st === 'ghost') { c.strokeStyle = '#e0a0ff'; c.lineWidth = 1; c.strokeRect(p.x - 7.5, p.y - 8.5, 15, 17); }
+    if (p.st === 'guard') { // 盾：擋得住面向的方向和左右各一格
+      const a = p.dir * Math.PI / 4;
+      c.strokeStyle = G.now - p.bAt <= BCFG.guard.precise ? '#fff' : '#ffe08a'; c.lineWidth = 3;
+      c.beginPath(); c.arc(p.x, p.y, 11, a - 1.0, a + 1.0); c.stroke();
+    }
     rect(c, p.x + DX[p.dir] * 5 - 1.5, p.y + DY[p.dir] * 5 - 1.5, 3, 3, '#fff3c4');
   }
   if (p.st === 'charge') {
@@ -278,7 +293,7 @@ function drawHud(c: Ctx) {
     rect(c, x, y, 8, 7, '#3a1b1e');
     if (v >= 2) rect(c, x, y, 8, 7, '#e5484d'); else if (v === 1) rect(c, x, y, 4, 7, '#e5484d');
   }
-  for (let i = 0; i < COFFIN_HP / 2; i++) {
+  for (let i = 0; i < coffinMax() / 2; i++) {
     const x = 6 + i * 8, v = run.coffin - i * 2;
     rect(c, x, y + 11, 6, 8, '#3a2a14');
     if (v >= 2) rect(c, x, y + 11, 6, 8, '#ffa733'); else if (v === 1) rect(c, x, y + 15, 6, 4, '#ffa733');
@@ -308,7 +323,15 @@ function drawControls(c: Ctx) {
   text(c, prep ? '互動' : '攻擊', L.A.x, L.A.y + L.A.r * 0.5, 7, 'rgba(255,255,255,0.7)', 'center');
   disc(c, L.B.x, L.B.y, L.B.r, input.b ? 'rgba(140,200,255,0.6)' : 'rgba(74,143,224,0.32)');
   text(c, 'B', L.B.x, L.B.y - 3, Math.round(12 * sc), '#fff', 'center');
-  text(c, '衝刺', L.B.x, L.B.y + L.B.r * 0.5, 7, 'rgba(255,255,255,0.7)', 'center');
+  text(c, saint().bLabel, L.B.x, L.B.y + L.B.r * 0.5, 7, 'rgba(255,255,255,0.7)', 'center');
+  // 無敵型：代幣（集滿進入強化型態）
+  if (G.run && G.screen !== 'title' && saint().b === 'ghost') {
+    const n = BCFG.ghost.tokens, tx = L.B.x, ty = L.B.y + L.B.r + 5;
+    if (empowered()) {
+      rect(c, tx - 14, ty, 28, 4, '#3a2148'); rect(c, tx - 14, ty, 28 * (G.p.emp / BCFG.ghost.empTime), 4, '#e0a0ff');
+    } else for (let i = 0; i < n; i++)
+      rect(c, tx + i * 8 - (n * 8) / 2 + 1, ty, 6, 6, i < G.run.tokens ? '#e0a0ff' : 'rgba(255,255,255,0.18)');
+  }
 
   // 神蹟充能
   if (G.run && G.screen !== 'title') {
@@ -433,7 +456,7 @@ function pickFrame(c: Ctx, step: string, title: string, name: string, sub: strin
   text(c, sub, W / 2, cy + 94, 9, '#ffcf5a', 'center');
   lines.forEach((s, i) => text(c, s, W / 2, cy + 112 + i * 12, 9, '#cfc9ba', 'center'));
   if (n > 1) { text(c, '◀', 30, cy + 40, 12, '#fff', 'center'); text(c, '▶', W - 30, cy + 40, 12, '#fff', 'center'); }
-  else text(c, '目前只有這一個可以選', W / 2, cy + 162, 8, '#8f897a', 'center');
+  text(c, n > 1 ? '推左右，或點卡片兩側來切換' : '目前只有這一個可以選', W / 2, cy + 162, 8, '#8f897a', 'center');
   text(c, 'A：確定　　B：返回', W / 2, cy + 180, 11, '#fff', 'center');
   return cy;
 }
@@ -443,7 +466,7 @@ function drawSaintPick(c: Ctx) {
   const cy = pickFrame(c, '1 / 2', '選擇聖人', d.name, d.type, d.lines, SAINTS.length);
   const x = view.W / 2, y = cy + 38, bob = Math.round(Math.sin(performance.now() / 300));
   rect(c, x - 9, y + 14, 18, 4, 'rgba(0,0,0,0.4)');
-  rect(c, x - 8, y - 12 + bob, 16, 24, '#4a8fe0');
+  rect(c, x - 8, y - 12 + bob, 16, 24, d.col);
   rect(c, x - 5, y - 20 + bob, 10, 9, '#f1d9b5');
   rect(c, x + 9, y - 6 + bob, 3, 16, '#e8e4d8');
 }
@@ -452,7 +475,8 @@ function drawCoffinPick(c: Ctx) {
   const d = COFFINS[G.pick.coffin];
   const cy = pickFrame(c, '2 / 2', '選擇護送的聖棺', d.name, '破關時，棺中的聖人會復活', d.lines, COFFINS.length);
   const x = view.W / 2, y = cy + 36;
-  disc(c, x, y, 30, 'rgba(255,220,140,0.08)');
+  c.globalAlpha = 0.14; disc(c, x, y, 30, d.col); c.globalAlpha = 1;
+  rect(c, x - 9, y + 12, 18, 4, d.col);
   rect(c, x - 11, y - 18, 22, 36, '#8a6a3a');
   rect(c, x - 9, y - 16, 18, 32, '#c9a84a');
   rect(c, x - 1, y - 11, 2, 18, '#5a4320');
@@ -464,7 +488,7 @@ function drawCoffinPick(c: Ctx) {
 function drawRevive(c: Ctx) {
   const { W, H } = view;
   const t = G.sceneT;
-  const d = COFFINS.find(x => x.id === G.run!.coffinId) ?? COFFINS[0];
+  const d = coffin();
   const x = W / 2, y = Math.round(H * 0.42);
   // 光柱從上方照下來
   const beam = Math.min(1, t / 1.2);
@@ -578,14 +602,13 @@ function drawMenu(c: Ctx) {
   let end = 0;
 
   if (pm.tab === 0) {
-    const saint = SAINTS.find(x => x.id === run.saintId) ?? SAINTS[0];
-    const coffin = COFFINS.find(x => x.id === run.coffinId) ?? COFFINS[0];
+    const sd = saint(), cd = coffin();
     const room = cur(), mo = G.mods;
     let y = safeT + 40;
     const line = (k: string, v: string, col = '#fff') => { text(c, k, 12, y, 9, '#a09a8a'); text(c, v, 58, y, 9, col); y += 12; };
-    line('聖人', `${saint.name}（${saint.type}）`);
-    line('聖棺', `${coffin.name}・棺中：${coffin.saint}`);
-    line('生命', `愛心 ${run.hp / 2} / ${PLAYER_HP / 2}　燭火 ${run.coffin / 2} / ${COFFIN_HP / 2}`);
+    line('聖人', `${sd.name}（${sd.type}）`);
+    line('聖棺', `${cd.name}・棺中：${cd.saint}`);
+    line('生命', `愛心 ${run.hp / 2} / ${PLAYER_HP / 2}　燭火 ${run.coffin / 2} / ${coffinMax() / 2}`);
     line('進度', `深度 ${room.row + 1} / ${run.depth}　蠟燭 ${run.candles}`);
     const opened = run.rooms.filter(r => r.opened).length, lit = run.rooms.filter(r => r.lit).length;
     line('聖墓', `已開啟 ${opened} 間　點亮 ${lit} 間　褻瀆 ${desecration(run).toFixed(1)}`);
@@ -600,20 +623,22 @@ function drawMenu(c: Ctx) {
       text(c, k, x, y, 8, '#a09a8a');
       text(c, `${f1(now)}${unit}${diff ? (now > base ? ' ▲' : ' ▼') : ''}`, x + 100, y, 8, col, 'right');
     };
-    const sw = SWINGS[1]!;
+    const sw = sd.swings[1], hv = sd.swings[4];
     const rowsL: [string, number, number, string, 1 | -1][] = [
-      ['移動速度', PLAYER.speed, PLAYER.speed * mo.move, '', 1],
+      ['移動速度', PLAYER.speed * sd.speed, PLAYER.speed * sd.speed * mo.move, '', 1],
       ['揮擊距離', sw.reach, sw.reach * mo.reach, '', 1],
       ['攻擊速度', 100, 100 * mo.atkSpd, '%', 1],
-      ['重擊傷害', SWINGS[4]!.dmg, Math.max(1, SWINGS[4]!.dmg + mo.heavy), '', 1],
-      ['衝刺冷卻', PLAYER.dashCd, PLAYER.dashCd * mo.dashCd, '秒', -1],
+      ['重擊傷害', hv.dmg, Math.max(1, hv.dmg + mo.heavy), '', 1],
+      sd.b === 'guard' ? ['一閃傷害', BCFG.guard.counterDmg, BCFG.guard.counterDmg, '', 1]
+        : sd.b === 'ghost' ? ['無敵冷卻', BCFG.ghost.cd, BCFG.ghost.cd * mo.dashCd, '秒', -1]
+        : ['衝刺冷卻', PLAYER.dashCd, PLAYER.dashCd * mo.dashCd, '秒', -1],
       ['受傷無敵', PLAYER.hurtInv, PLAYER.hurtInv * mo.inv, '秒', 1],
     ];
     const rowsR: [string, number, number, string, 1 | -1][] = [
       ['子彈時間', PLAYER.bulletTime, Math.max(0.6, PLAYER.bulletTime + mo.bullet), '秒', 1],
       ['神蹟需求', MIRACLE_NEED, miracleNeed(), '次', -1],
       ['光環範圍', AURA_R, auraR(), '', 1],
-      ['光環內敵速', AURA_SLOW * 100, clampN(AURA_SLOW + mo.auraSlow, 0.3, 1) * 100, '%', -1],
+      ['光環內敵速', (cd.aura === 'slow' ? AURA.slow : 1) * 100, auraSlow() * 100, '%', -1],
       ['道具回復', HEAL / 2, Math.max(1, HEAL + mo.heal) / 2, '格', 1],
     ];
     const y0 = y;
