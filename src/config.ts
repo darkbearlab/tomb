@@ -24,7 +24,8 @@ export const VIEW_W = 225;
 export const VIEW_H = 160;
 
 /** 攝影機：玩家走到離熱區邊緣這麼多像素以內，鏡頭才開始跟隨 */
-export const CAM = { margin: 28, ease: 8 };
+/** marginX 是左右、margin 是上下。左右螢幕比較窄，所以早一點開始跟，前方才看得到東西 */
+export const CAM = { margin: 28, marginX: 64, ease: 8 };
 
 export type SizeK = 'S' | 'M' | 'T' | 'L';
 /**

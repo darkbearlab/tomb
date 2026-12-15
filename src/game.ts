@@ -138,7 +138,7 @@ function updateCam(dt: number, snap = false) {
     return clamp(t, v / 2, size - v / 2);
   };
   if (snap) { cam.tx = rw / 2; cam.ty = rh / 2; }
-  cam.tx = axis(p.x, cam.tx, rw, view.W, view.W / 2 - CAM.margin);
+  cam.tx = axis(p.x, cam.tx, rw, view.W, view.W / 2 - CAM.marginX);
   cam.ty = axis(p.y, cam.ty, rh, VIEW_H, VIEW_H / 2 - CAM.margin);
   const k = snap ? 1 : Math.min(1, dt * CAM.ease);
   cam.x += (cam.tx - cam.x) * k;
