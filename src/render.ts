@@ -574,7 +574,8 @@ function drawMenu(c: Ctx) {
     if (on) rect(c, x + 2, g.tabY + g.tabH - 2, g.tabW - 4, 2, '#ffe9a8');
     text(c, name, x + g.tabW / 2, g.tabY + g.tabH / 2, 11, on ? '#ffe9a8' : '#a09a8a', 'center');
   });
-  const foot = Math.round(H * 0.5) - 10;
+  // 頁尾說明跟在內容下方；螢幕夠高時才貼在中線上方。end = 這一頁內容畫到哪裡
+  let end = 0;
 
   if (pm.tab === 0) {
     const saint = SAINTS.find(x => x.id === run.saintId) ?? SAINTS[0];
@@ -623,12 +624,16 @@ function drawMenu(c: Ctx) {
     const good = run.relics.filter(h => h.washed).length, bad = run.relics.length - good;
     text(c, run.relics.length ? `聖物 ${run.relics.length} / ${MAX_RELICS}：祝福 ${good}、詛咒 ${bad}（綠＝加成　紅＝懲罰）` : '還沒有聖物，數值都是基本值',
       W / 2, y, 8, '#cfc9ba', 'center');
+    end = y + 6;
   } else if (pm.tab === 1) {
     text(c, '未洗滌的聖物帶著詛咒，在聖泉洗滌後變成祝福', W / 2, safeT + 40, 8, '#cfc9ba', 'center');
     relicList(c, true);
     const h = run.relics[G.menu.sel];
     const hint = !h ? '還沒有聖物' : G.phase !== 'prep' ? '戰鬥中只能檢視' : G.menu.confirm ? '再按一次 A：丟在這個房間' : 'A：丟棄選到的聖物';
-    text(c, hint, W / 2, foot - 14, 9, G.menu.confirm ? '#ff9b8a' : '#cfc9ba', 'center');
+    const rows = relicRows();
+    end = rows.y0 + MAX_RELICS * rows.h + 8;
+    text(c, hint, W / 2, end, 9, G.menu.confirm ? '#ff9b8a' : '#cfc9ba', 'center');
+    end += 8;
   } else {
     const labels = ['音量', '按鈕大小', '按鈕位置', '按鈕位置'];
     for (let i = 0; i < labels.length; i++) {
@@ -648,9 +653,11 @@ function drawMenu(c: Ctx) {
         text(c, i === 2 ? '拖曳編輯' : '恢復預設', W - 57, my, 10, '#ffe9a8', 'center');
       }
     }
-    text(c, '推上下選擇，A 或直接點選來調整', W / 2, foot - 14, 8, '#8f897a', 'center');
+    end = g.rowY + labels.length * g.rowH + 8;
+    text(c, '推上下選擇，A 或直接點選來調整', W / 2, end, 8, '#8f897a', 'center');
+    end += 8;
   }
-  text(c, '◀ ▶ 換分頁　　B 或選單鍵：回到遊戲', W / 2, foot, 8, '#8f897a', 'center');
+  text(c, '◀ ▶ 換分頁　　B 或選單鍵：回到遊戲', W / 2, Math.max(Math.round(H * 0.5) - 10, end + 8), 8, '#8f897a', 'center');
 }
 
 function drawLayoutEdit(c: Ctx) {

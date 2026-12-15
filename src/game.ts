@@ -745,7 +745,7 @@ function relicsTick(dt: number) {
   const rows = relicRows();
   let sel = m.sel;
   if (G.nav === 6) sel--; else if (G.nav === 2) sel++;
-  if (input.downP && input.downY >= rows.y0 && input.downY < rows.y0 + rows.h * MAX_RELICS && input.downY < view.H * 0.5)
+  if (input.downP && input.downY >= rows.y0 && input.downY < rows.y0 + rows.h * MAX_RELICS)
     sel = Math.floor((input.downY - rows.y0) / rows.h);
   sel = clamp(sel, 0, Math.max(0, n - 1));
   if (sel !== m.sel) { m.sel = sel; m.confirm = false; sfx.cue(); }
@@ -816,7 +816,7 @@ function menuTick(dt: number) {
 
   const a = input.aP && pm.t > 0.3 && input.aGap > 0.25;
   const tapRow = (y0: number, h: number, count: number) =>
-    input.downP && input.downY >= y0 && input.downY < y0 + h * count && input.downY < view.H * 0.5
+    input.downP && input.downY >= y0 && input.downY < y0 + h * count
       ? Math.floor((input.downY - y0) / h) : -1;
 
   if (pm.tab === 1) {
