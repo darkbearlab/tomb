@@ -215,6 +215,12 @@ export const WAVE = {
 };
 
 /** 抬棺出發的動畫：走幾步、每步多久、每步幾像素。走完才轉暗換房間 */
+/**
+ * 快速移動：褻瀆低於這個值，抬棺才能一路穿過已點亮的房間；到了就只能走到隔壁。
+ * 單獨一間沒點亮的房間最多 1.8，所以欠一間不會被擋，欠兩三間才會 [佔位]
+ */
+export const FAST_TRAVEL_DES = 2;
+
 export const CARRY = { steps: 3, stepT: 0.28, stepLen: 7, fade: 0.25 };
 
 /**

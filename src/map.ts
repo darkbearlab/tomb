@@ -1,4 +1,4 @@
-import { SIZES, SizeK, PLAYER_HP, COFFIN_HP } from './config';
+import { SIZES, SizeK, PLAYER_HP, COFFIN_HP, FAST_TRAVEL_DES } from './config';
 import { Held, coffinDef } from './relics';
 import { buildLayout, roomTags } from './layout';
 import { SIZES as SZ, WAVE as WV, type RTag } from './config';
@@ -134,9 +134,10 @@ export function roomDistances(run: Run, from: number): Map<number, { d: number; 
 /**
  * 抬棺一趟到得了哪些房間，以及怎麼走（依序經過的門）。
  * 已點亮的房間可以直接穿過去；未點亮或還沒去過的房間只能當終點。路線取經過房間最少的。
+ * 褻瀆太高時不能穿過任何房間，只剩隔壁。
  */
 export function carryRoutes(run: Run): Map<number, Dir4[]> {
-  const out = new Map<number, Dir4[]>();
+  const out = new Map<number, Dir4[]>(), pass = canFastTravel(run);
   const queue: [number, Dir4[]][] = [[run.cur, []]];
   while (queue.length) {
     const [id, path] = queue.shift()!;
@@ -145,7 +146,7 @@ export function carryRoutes(run: Run): Map<number, Dir4[]> {
       if (to === undefined || to === run.cur || out.has(to)) continue;
       const p = [...path, d];
       out.set(to, p);
-      if (run.rooms[to].lit) queue.push([to, p]);
+      if (pass && run.rooms[to].lit) queue.push([to, p]);
     }
   }
   return out;
@@ -179,6 +180,9 @@ export function desecration(run: Run): number {
   for (const r of run.rooms) if (r.opened && !r.lit) s += 0.5 + 0.1 * (r.row + 1);
   return s;
 }
+
+/** 褻瀆夠低，抬棺才能穿過已點亮的房間（顯示到小數一位，比較也用同樣的精度，免得看起來一樣卻被擋） */
+export const canFastTravel = (run: Run) => Math.round(desecration(run) * 10) < FAST_TRAVEL_DES * 10;
 
 export const roomPx = (room: Room) => ({ rw: SIZES[room.size].w * 16, rh: SIZES[room.size].h * 16 });
 

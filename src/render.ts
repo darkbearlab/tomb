@@ -1,4 +1,4 @@
-import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW } from './config';
+import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -6,7 +6,7 @@ import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, rel
 import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
-import { Dir4, desecration, carryRoutes } from './map';
+import { Dir4, desecration, carryRoutes, canFastTravel } from './map';
 
 type Ctx = CanvasRenderingContext2D;
 const FONT = '-apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif';
@@ -597,7 +597,9 @@ function drawMap(c: Ctx) {
   rect(c, 0, 0, W, H, 'rgba(0,0,0,0.88)');
   const pick = G.mapPick;
   text(c, pick ? (G.mapChoose ? '要把聖棺抬去哪裡？' : '要前往這個房間嗎？') : '地圖', W / 2, safeT + 14, 13, '#ffe9a8', 'center');
-  text(c, `褻瀆 ${desecration(run).toFixed(1)}　蠟燭 ${run.candles}`, W / 2, safeT + 30, 9, '#cfc9ba', 'center');
+  // 褻瀆太高時變紅，並說明為什麼遠的房間選不到
+  const free = canFastTravel(run);
+  text(c, `褻瀆 ${desecration(run).toFixed(1)}／${FAST_TRAVEL_DES.toFixed(1)}　蠟燭 ${run.candles}`, W / 2, safeT + 30, 9, free ? '#cfc9ba' : '#ff8a7a', 'center');
 
   const top = safeT + 44;
   const ch = Math.min(22, Math.floor((H * 0.62 - top) / run.depth) + 0), cw = 30;
@@ -666,9 +668,10 @@ function drawMap(c: Ctx) {
     const to = run.rooms[pick.to];
     const state = to.opened ? (to.lit ? '已點亮' : '打過、未點亮') : '還沒去過';
     text(c, `金框＝要去的房間：深度 ${to.row + 1}・${state}${pick.path.length > 1 ? `・穿過 ${pick.path.length - 1} 間` : ''}`, W / 2, ly + 26, 9, '#ffe9a8', 'center');
+    if (!free && G.mapChoose) text(c, '褻瀆太重，不能穿過房間，只能到隔壁', W / 2, ly + 58, 9, '#ff8a7a', 'center');
     text(c, G.mapChoose ? '推方向改選　A：出發　B：取消' : 'A：確認出發　　B：取消', W / 2, ly + 42, 11, '#fff', 'center');
   } else {
-    text(c, '未點亮的房間會在每場戰鬥派出援軍', W / 2, ly + 26, 8, '#8f897a', 'center');
+    text(c, free ? '未點亮的房間會在每場戰鬥派出援軍' : '褻瀆太重：抬棺不能穿過已點亮的房間', W / 2, ly + 26, 8, free ? '#8f897a' : '#ff8a7a', 'center');
     text(c, '按任一鍵關閉', W / 2, ly + 40, 8, '#8f897a', 'center');
   }
 }
