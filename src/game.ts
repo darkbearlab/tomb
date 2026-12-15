@@ -10,7 +10,7 @@ import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx,
 import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
-  T_FLOOR, T_BREAK, T_LAVA, type Mover, applyTemplate, templateError } from './layout';
+  T_FLOOR, T_BREAK, T_LAVA, type Mover, applyTemplate, templateError, tileCenter } from './layout';
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
@@ -161,8 +161,8 @@ export function interactables(): Interactable[] {
   const room = cur();
   const { rw, rh } = dims();
   const out: Interactable[] = [];
-  if (!room.lit) out.push({ kind: 'brazier', x: TILE * 1.75, y: TILE * 1.75 });
-  if (room.font) out.push({ kind: 'font', x: rw - TILE * 1.75, y: TILE * 1.75 });
+  if (!room.lit) out.push({ kind: 'brazier', ...tileCenter(room.lamp) });
+  if (room.font) out.push({ kind: 'font', ...tileCenter(room.fontAt) });
   for (const it of room.items) if (it.t === 'relic') out.push({ kind: 'relic', x: it.x, y: it.y, item: it });
   for (const d of Object.keys(room.doors) as Dir4[]) {
     const p = doorPos(d, rw, rh);

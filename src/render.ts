@@ -3,7 +3,7 @@ import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
   saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear } from './game';
-import { T_WALL, T_BREAK, T_PIT, T_LAVA } from './layout';
+import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
 import { Dir4, desecration } from './map';
@@ -135,6 +135,14 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
         rect(c, x, y, TILE, TILE, room.lit ? '#3a3428' : '#211f29');
         rect(c, x + 1, y + 1, TILE - 2, TILE - 5, room.lit ? '#8a7d5e' : '#56526a');
         rect(c, x + 1, y + 1, TILE - 2, 2, room.lit ? '#a3956f' : '#6b6680');
+      } else if (ch === T_VOID) {
+        // 虛空：房間外面，和外牆同色。下面接著房間內部的話，畫出朝南的牆面
+        rect(c, x, y, TILE, TILE, room.lit ? '#4a4233' : '#2a2733');
+        const below = room.grid[gy + 1]?.[gx];
+        if (below !== undefined && below !== T_VOID) {
+          rect(c, x, y + TILE - 6, TILE, 6, room.lit ? '#7a6e52' : '#4a4658');
+          rect(c, x, y + TILE - 6, TILE, 1, room.lit ? '#a3956f' : '#6b6680');
+        }
       } else if (ch === T_BREAK) {
         rect(c, x + 2, y + 3, TILE - 4, TILE - 5, '#5a4020');
         rect(c, x + 3, y + 4, TILE - 6, TILE - 7, '#9a6f3a');
@@ -188,12 +196,15 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.globalAlpha = 1;
 
   // 燈台
-  rect(c, TILE * 1.75 - 5, TILE * 1.75 - 5, 10, 10, '#55504a');
-  if (room.lit) { rect(c, TILE * 1.75 - 3, TILE * 1.75 - 9, 6, 7, '#ffb347'); rect(c, TILE * 1.75 - 1, TILE * 1.75 - 7, 2, 4, '#fff3c4'); }
-  else rect(c, TILE * 1.75 - 3, TILE * 1.75 - 3, 6, 6, '#2a2733');
-  // 洗滌點（聖泉）：右上角。用過就乾了
+  {
+    const { x: lx, y: ly } = tileCenter(room.lamp);
+    rect(c, lx - 5, ly - 5, 10, 10, '#55504a');
+    if (room.lit) { rect(c, lx - 3, ly - 9, 6, 7, '#ffb347'); rect(c, lx - 1, ly - 7, 2, 4, '#fff3c4'); }
+    else rect(c, lx - 3, ly - 3, 6, 6, '#2a2733');
+  }
+  // 洗滌點（聖泉）。用過就乾了
   if (room.font) {
-    const fx = rw - TILE * 1.75, fy = TILE * 1.75;
+    const { x: fx, y: fy } = tileCenter(room.fontAt);
     rect(c, fx - 7, fy - 5, 14, 10, '#6f7a86');
     rect(c, fx - 5, fy - 3, 10, 6, room.font === 1 ? '#5ec8f0' : '#2a2f36');
     if (room.font === 1 && Math.floor(performance.now() / 400) % 2 === 0) rect(c, fx - 1, fy - 2, 2, 2, '#e8fbff');

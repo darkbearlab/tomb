@@ -3,11 +3,11 @@
 
 import { SIZES, EDEF, TESTROOM_KEY, type SizeK, type EType } from './config';
 import {
-  TEMPLATES, TEMPLATE_KEY, T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA,
-  forcedClear, templateError, roomTags, loadSavedTemplates, type SavedTemplate,
+  TEMPLATES, TEMPLATE_KEY, T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID,
+  forcedClear, doorCells, reach, applyTemplate, templateError, roomTags, loadSavedTemplates, type SavedTemplate,
 } from './layout';
 import { SAINTS, COFFINS } from './relics';
-import type { Room } from './map';
+import type { Room, Dir4 } from './map';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const CELL = 30;
@@ -19,7 +19,12 @@ const BRUSHES: { ch: string; name: string; col: string; note: string }[] = [
   { ch: T_PIT, name: '坑', col: '#07060a', note: '擋路，子彈和飛行敵人可過' },
   { ch: T_LAVA, name: '岩漿', col: '#b8401c', note: '玩家可走但受傷；地面敵人不進去' },
   { ch: 'C', name: '聖棺', col: '#c9a84a', note: '剛好一個；點了會搬過去' },
+  { ch: T_VOID, name: '虛空', col: '#1c1a24', note: '房間外面，用來挖出不規則形狀' },
+  { ch: 'L', name: '燈台', col: '#ffb347', note: '最多一個；不擺就自動放左上' },
+  { ch: 'F', name: '聖泉', col: '#5ec8f0', note: '最多一個；不擺就自動放右上' },
 ];
+const UNIQUE = ['C', 'L', 'F']; // 整張圖只能有一個的東西
+const DIR_NAME: Record<Dir4, string> = { n: '北', s: '南', w: '西', e: '東' };
 const SIZE_NAME: Record<SizeK, string> = { S: '小', M: '中', T: '直長', L: '大' };
 const TAG_NAME: Record<string, string> = { tight: '狹小', vast: '寬廣', open: '空曠', walled: '牆柱多', cover: '有掩體', pits: '有坑', lava: '有岩漿' };
 const ENEMY_NAME: Record<EType, string> = {
@@ -58,29 +63,22 @@ const persist = () => localStorage.setItem(TEMPLATE_KEY, JSON.stringify(saved));
 
 // ───────────── 分析 ─────────────
 
-/** 遊戲裡實際會用的樣子：聖棺底下是地板、強制清空的格子變地板 */
+/** 遊戲裡實際會用的樣子：聖棺、燈台、聖泉底下是地板，門口強制清成地板；燈台和聖泉沒擺的話算出自動位置 */
 function effective() {
-  const { iw, ih } = dims();
-  const g = grid.map(r => r.map(ch => (ch === 'C' ? T_FLOOR : ch)));
-  for (const [x, y] of forcedClear(iw, ih)) g[y][x] = T_FLOOR;
-  return g;
+  const room = { size } as Room;
+  applyTemplate(room, rows());
+  return { g: room.grid.map(r => [...r]), room };
 }
-/** 地面敵人從門口走不到的地板（可破壞物當成打得開） */
-function unreachable(g: string[][]): Set<string> {
+/** 分析：從聖棺走不到的地板、哪些門口連不到聖棺 */
+function analyse() {
+  const { g, room } = effective();
   const { iw, ih } = dims();
-  const ok = (x: number, y: number) => x >= 0 && y >= 0 && x < iw && y < ih && (g[y][x] === T_FLOOR || g[y][x] === T_BREAK);
-  const seen = new Set<string>(), q: [number, number][] = [[iw / 2 - 1, 0]];
-  seen.add(q[0].join());
-  while (q.length) {
-    const [x, y] = q.pop()!;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const k = `${x + dx},${y + dy}`;
-      if (ok(x + dx, y + dy) && !seen.has(k)) { seen.add(k); q.push([x + dx, y + dy]); }
-    }
-  }
-  const out = new Set<string>();
-  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) if (g[y][x] === T_FLOOR && !seen.has(`${x},${y}`)) out.add(`${x},${y}`);
-  return out;
+  const ok = reach(room.grid, room.cx - 1, room.cy - 1);
+  const bad = new Set<string>();
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) if (g[y][x] === T_FLOOR && !ok.has(`${x},${y}`)) bad.add(`${x},${y}`);
+  const cells = doorCells(iw, ih);
+  const cut = (Object.keys(cells) as Dir4[]).filter(d => !cells[d].some(p => ok.has(p.join())));
+  return { g, room, bad, cut };
 }
 
 // ───────────── 畫面 ─────────────
@@ -98,13 +96,26 @@ function draw() {
   c.fillRect(cv.width / 2 - CELL, 0, CELL * 2, CELL); c.fillRect(cv.width / 2 - CELL, cv.height - CELL, CELL * 2, CELL);
   c.fillRect(0, cv.height / 2 - CELL, CELL, CELL * 2); c.fillRect(cv.width - CELL, cv.height / 2 - CELL, CELL, CELL * 2);
 
-  const bad = unreachable(effective());
+  const { bad, room, cut } = analyse();
+  // 連不到聖棺的門：紅色
+  c.fillStyle = '#c0392b';
+  for (const d of cut) {
+    if (d === 'n') c.fillRect(cv.width / 2 - CELL, 0, CELL * 2, CELL);
+    if (d === 's') c.fillRect(cv.width / 2 - CELL, cv.height - CELL, CELL * 2, CELL);
+    if (d === 'w') c.fillRect(0, cv.height / 2 - CELL, CELL, CELL * 2);
+    if (d === 'e') c.fillRect(cv.width - CELL, cv.height / 2 - CELL, CELL, CELL * 2);
+  }
   for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
     const ch = grid[y][x], px = (x + 1) * CELL, py = (y + 1) * CELL;
     c.fillStyle = (x + y) % 2 ? '#3b3846' : '#373442'; c.fillRect(px, py, CELL, CELL);
     if (ch === T_WALL) { c.fillStyle = '#6b6680'; c.fillRect(px + 1, py + 1, CELL - 2, CELL - 2); c.fillStyle = '#55506a'; c.fillRect(px + 1, py + CELL - 7, CELL - 2, 6); }
     else if (ch === T_BREAK) { c.fillStyle = '#5a4020'; c.fillRect(px + 4, py + 5, CELL - 8, CELL - 9); c.fillStyle = '#9a6f3a'; c.fillRect(px + 6, py + 7, CELL - 12, CELL - 13); }
     else if (ch === T_PIT) { c.fillStyle = '#07060a'; c.fillRect(px, py, CELL, CELL); }
+    else if (ch === T_VOID) {
+      c.fillStyle = '#2a2733'; c.fillRect(px, py, CELL, CELL);
+      const below = grid[y + 1]?.[x];
+      if (below !== undefined && below !== T_VOID) { c.fillStyle = '#4a4658'; c.fillRect(px, py + CELL - 10, CELL, 10); }
+    }
     else if (ch === T_LAVA) { c.fillStyle = '#b8401c'; c.fillRect(px, py, CELL, CELL); c.fillStyle = '#f08a2a'; c.fillRect(px + 5, py + 7, 10, 4); c.fillStyle = '#ffc24a'; c.fillRect(px + 14, py + 18, 8, 4); }
     else if (ch === 'C') {
       c.fillStyle = '#8a6a3a'; c.fillRect(px + 8, py + 2, CELL - 16, CELL - 4);
@@ -113,6 +124,19 @@ function draw() {
     }
     if (bad.has(`${x},${y}`)) { c.fillStyle = '#ff5a4a'; c.beginPath(); c.arc(px + CELL / 2, py + CELL / 2, 3, 0, 7); c.fill(); }
   }
+  // 燈台和聖泉：自己擺的畫實心，自動決定的畫半透明
+  const fixture = (t: [number, number], col: string, placed: boolean, label: string) => {
+    const px = t[0] * CELL, py = t[1] * CELL;
+    c.globalAlpha = placed ? 1 : 0.45;
+    c.fillStyle = '#55504a'; c.fillRect(px + 6, py + 6, CELL - 12, CELL - 12);
+    c.fillStyle = col; c.fillRect(px + 10, py + 10, CELL - 20, CELL - 20);
+    c.globalAlpha = 1;
+    c.fillStyle = '#fff'; c.font = '10px system-ui'; c.textAlign = 'center';
+    c.fillText(label + (placed ? '' : '?'), px + CELL / 2, py + CELL - 1);
+  };
+  const has = (ch: string) => grid.some(r => r.includes(ch));
+  fixture(room.lamp, '#ffb347', has('L'), '燈');
+  fixture(room.fontAt, '#5ec8f0', has('F'), '泉');
   // 強制清空的格子：藍色虛線框
   c.strokeStyle = '#5ec8f0'; c.lineWidth = 1; c.setLineDash([3, 3]);
   for (const [x, y] of forcedClear(iw, ih)) c.strokeRect((x + 1) * CELL + 1.5, (y + 1) * CELL + 1.5, CELL - 3, CELL - 3);
@@ -124,19 +148,20 @@ function draw() {
 }
 
 function info() {
-  const g = effective();
+  const { g, bad, cut } = analyse();
   const all = g.map(r => r.join('')).join('');
   const n = (ch: string) => all.split(ch).length - 1;
   const tags = roomTags({ size, grid: g.map(r => r.join('')) } as Room);
-  const bad = unreachable(g).size;
   const err = templateError(size, rows());
   const lost = forcedClear(dims().iw, dims().ih).filter(([x, y]) => grid[y][x] !== T_FLOOR).length;
   $('info').innerHTML = [
     `<div>${err ? `<span class="bad">✗ ${err}</span>` : '<span class="ok">✓ 格式正確</span>'}</div>`,
-    `<div>${bad ? `<span class="bad">✗ 有 ${bad} 格地板從門口走不到（紅點）</span>` : '<span class="ok">✓ 所有地板都走得到</span>'}</div>`,
-    lost ? `<div class="bad">✗ 有 ${lost} 格畫在會被清空的位置（藍色虛線），進遊戲會變成地板</div>` : '',
+    `<div>${cut.length ? `<span class="bad">✗ ${cut.map(d => DIR_NAME[d]).join('、')}邊的門口連不到聖棺（門標成紅色）</span>` : '<span class="ok">✓ 四個門口都連得到聖棺</span>'}</div>`,
+    `<div>${bad.size ? `<span class="bad">✗ 有 ${bad.size} 格地板從聖棺走不到（紅點）</span>` : '<span class="ok">✓ 所有地板都走得到</span>'}</div>`,
+    lost ? `<div class="bad">✗ 有 ${lost} 格畫在門口（藍色虛線），進遊戲會變成地板</div>` : '',
     `<div style="margin-top:6px">地形標籤：${tags.length ? tags.map(t => `<span class="tag">${TAG_NAME[t] ?? t}</span>`).join('') : '<span class="hint">（沒有）</span>'}</div>`,
-    `<div class="hint">牆 ${n(T_WALL)}　可破壞 ${n(T_BREAK)}　坑 ${n(T_PIT)}　岩漿 ${n(T_LAVA)}　基礎預算 ${SIZES[size].budget}</div>`,
+    `<div class="hint">地板 ${n(T_FLOOR)}　牆 ${n(T_WALL)}　可破壞 ${n(T_BREAK)}　坑 ${n(T_PIT)}　岩漿 ${n(T_LAVA)}　虛空 ${n(T_VOID)}　基礎預算 ${SIZES[size].budget}</div>`,
+    '<div class="hint">燈台、聖泉標「?」的是自動決定的位置。</div>',
   ].join('');
   $('sizeLabel').textContent = `${SIZE_NAME[size]}（${dims().iw}×${dims().ih}）${curId ? '' : '・尚未儲存'}${dirty ? '・已修改' : ''}`;
   $<HTMLTextAreaElement>('io').value = exportText();
@@ -185,8 +210,8 @@ function refresh() { draw(); info(); lists(); }
 function paint(x: number, y: number, ch: string) {
   const { iw, ih } = dims();
   if (x < 0 || y < 0 || x >= iw || y >= ih || grid[y][x] === ch) return;
-  if (ch === 'C') { for (const r of grid) for (let i = 0; i < r.length; i++) if (r[i] === 'C') r[i] = T_FLOOR; } // 聖棺只有一個：搬過去
-  else if (grid[y][x] === 'C') return; // 不能把聖棺蓋掉，要先把它搬走
+  if (grid[y][x] === 'C') return; // 聖棺不能被蓋掉，要用聖棺筆刷把它搬走
+  if (UNIQUE.includes(ch)) for (const r of grid) for (let i = 0; i < r.length; i++) if (r[i] === ch) r[i] = T_FLOOR; // 只能有一個：搬過去
   grid[y][x] = ch;
   draw(); info();
 }

@@ -6,15 +6,18 @@
 //   x  可破壞物：不能走、擋子彈，玩家和敵人的攻擊、子彈都會打壞
 //   o  坑：不能走，但子彈和會飛的敵人過得去
 //   ~  岩漿：玩家可以走但會持續受傷；地面的敵人不會進去；子彈和會飛的敵人過得去
+//   _  虛空：房間外面。和牆一樣不能走、擋子彈，但畫成房間外的黑色，用來挖出不規則形狀的房間
 //   C  聖棺的位置（底下是地板）
+//   L  燈台的位置（底下是地板）。沒畫就自動放在離左上角最近、走得到的地板
+//   F  聖泉的位置（底下是地板）。沒畫就自動放在離右上角最近、走得到的地板
 //
 // 模板只畫牆內的範圍，寬高是房間格數各減 2。進房間前會隨機左右、上下鏡射，
-// 然後把門口、燈台、聖泉的位置強制清成地板。
+// 然後把四個門口強制清成地板。
 
 import { TILE, SIZES, SizeK, type RTag } from './config';
 import type { Room, Dir4 } from './map';
 
-export const T_FLOOR = '.', T_WALL = '#', T_BREAK = 'x', T_PIT = 'o', T_LAVA = '~';
+export const T_FLOOR = '.', T_WALL = '#', T_BREAK = 'x', T_PIT = 'o', T_LAVA = '~', T_VOID = '_';
 /** 誰在走：true＝會飛的敵人、false＝地面的敵人、'player'＝玩家（可以踩岩漿） */
 export type Mover = boolean | 'player';
 
@@ -121,6 +124,16 @@ export const TEMPLATES: Record<SizeK, string[][]> = {
       '..~......~..',
       '..~~....~~..',
       '............',
+    ],
+    [ // 十字形（不規則形狀的示範）
+      '___......___',
+      '___......___',
+      '............',
+      '.....C......',
+      '............',
+      '............',
+      '___......___',
+      '___......___',
     ],
   ],
   T: [
@@ -308,40 +321,85 @@ export const TEMPLATES: Record<SizeK, string[][]> = {
 };
 
 /** 模板可以用的字元 */
-export const TILE_CHARS = [T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA, 'C'];
+export const TILE_CHARS = [T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, 'C', 'L', 'F'];
 
 /** 檢查一份模板：大小對不對、字元認不認得、聖棺是不是剛好一個。沒問題回傳空字串 */
 export function templateError(size: SizeK, rows: unknown): string {
   const { w, h } = SIZES[size];
   if (!Array.isArray(rows) || rows.length !== h - 2) return `要有 ${h - 2} 列`;
-  let coffins = 0;
+  let coffins = 0, lamps = 0, fonts = 0;
   for (const r of rows) {
     if (typeof r !== 'string' || r.length !== w - 2) return `每列要有 ${w - 2} 格`;
-    for (const ch of r) { if (!TILE_CHARS.includes(ch)) return `不認得的字元「${ch}」`; if (ch === 'C') coffins++; }
+    for (const ch of r) { if (!TILE_CHARS.includes(ch)) return `不認得的字元「${ch}」`; if (ch === 'C') coffins++; if (ch === 'L') lamps++; if (ch === 'F') fonts++; }
   }
+  if (lamps > 1 || fonts > 1) return '燈台和聖泉最多各一個';
   return coffins === 1 ? '' : `聖棺要剛好一個（現在 ${coffins} 個）`;
 }
 
-/** 進房間前一定會被清成地板的格子：四個方向門口各 2×2、左上角（燈台）、右上角（聖泉）。座標是牆內的 */
-export function forcedClear(iw: number, ih: number): [number, number][] {
-  const out: [number, number][] = [];
+/** 四個方向門口內側各 2×2 格（牆內座標）。進房間前一定會被清成地板 */
+export function doorCells(iw: number, ih: number): Record<Dir4, [number, number][]> {
+  const out: Record<Dir4, [number, number][]> = { n: [], s: [], w: [], e: [] };
   const mx = iw / 2 - 1, my = ih / 2 - 1;
-  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++)
-    out.push([mx + i, j], [mx + i, ih - 1 - j], [j, my + i], [iw - 1 - j, my + i]);
-  out.push([0, 0], [1, 0], [0, 1], [iw - 1, 0], [iw - 2, 0], [iw - 1, 1]);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    out.n.push([mx + i, j]); out.s.push([mx + i, ih - 1 - j]);
+    out.w.push([j, my + i]); out.e.push([iw - 1 - j, my + i]);
+  }
   return out;
 }
+export const forcedClear = (iw: number, ih: number) => Object.values(doorCells(iw, ih)).flat();
 
-/** 把一份模板（不再鏡射）套到房間上：寫進 room.grid（牆內範圍）和 room.cx／cy（聖棺的格子座標，含牆） */
+/** 從 (sx, sy) 出發，用走的到得了哪些格子（地板和可破壞物；牆內座標，鍵是 "x,y"） */
+export function reach(g: string[], sx: number, sy: number): Set<string> {
+  const ok = (x: number, y: number) => g[y]?.[x] === T_FLOOR || g[y]?.[x] === T_BREAK;
+  const seen = new Set<string>([`${sx},${sy}`]), q: [number, number][] = [[sx, sy]];
+  while (q.length) {
+    const [x, y] = q.pop()!;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const k = `${x + dx},${y + dy}`;
+      if (ok(x + dx, y + dy) && !seen.has(k)) { seen.add(k); q.push([x + dx, y + dy]); }
+    }
+  }
+  return seen;
+}
+
+/** 幫房間決定燈台和聖泉放哪一格（已經有的不動）：離左上角／右上角最近、從聖棺走得到、不在門口的地板 */
+export function placeFixtures(room: Room) {
+  const g = room.grid, ih = g.length, iw = g[0].length;
+  const cx = room.cx - 1, cy = room.cy - 1;
+  const ok = reach(g, cx, cy), doors = new Set(forcedClear(iw, ih).map(p => p.join()));
+  const pick = (tx: number, ty: number, taken?: [number, number]): [number, number] => {
+    let best: [number, number] = [room.cx, room.cy + 1], bd = Infinity;
+    for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+      if (g[y][x] !== T_FLOOR || !ok.has(`${x},${y}`) || doors.has(`${x},${y}`) || (x === cx && y === cy)) continue;
+      if (taken && taken[0] === x + 1 && taken[1] === y + 1) continue;
+      const d = (x - tx) ** 2 + (y - ty) ** 2;
+      if (d < bd) { bd = d; best = [x + 1, y + 1]; }
+    }
+    return best;
+  };
+  if (!Array.isArray(room.lamp)) room.lamp = pick(0, 0);
+  if (!Array.isArray(room.fontAt)) room.fontAt = pick(iw - 1, 0, room.lamp);
+}
+/** 格子（含牆座標）中心的像素位置 */
+export const tileCenter = (t: [number, number]) => ({ x: t[0] * TILE + TILE / 2, y: t[1] * TILE + TILE / 2 });
+
+/** 把一份模板（不再鏡射）套到房間上：寫進 room.grid（牆內範圍）、聖棺、燈台、聖泉的格子座標（含牆） */
 export function applyTemplate(room: Room, rows: string[]) {
   const { w, h } = SIZES[room.size];
   const iw = w - 2, ih = h - 2;
   const g = rows.map(r => [...r]);
   let cx = Math.floor(iw / 2), cy = Math.floor(ih / 2);
-  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) if (g[y][x] === 'C') { cx = x; cy = y; g[y][x] = T_FLOOR; }
+  let lamp: [number, number] | undefined, font: [number, number] | undefined;
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+    const ch = g[y][x];
+    if (ch === 'C') { cx = x; cy = y; } else if (ch === 'L') lamp = [x + 1, y + 1]; else if (ch === 'F') font = [x + 1, y + 1]; else continue;
+    g[y][x] = T_FLOOR;
+  }
   for (const [x, y] of forcedClear(iw, ih)) if (g[y] && g[y][x] !== undefined) g[y][x] = T_FLOOR;
   room.grid = g.map(r => r.join(''));
   room.cx = cx + 1; room.cy = cy + 1;
+  (room as Partial<Room>).lamp = lamp; (room as Partial<Room>).fontAt = font;
+  placeFixtures(room);
 }
 
 // 編輯器存在這台電腦上的模板。勾了「加入遊戲抽選」的會和內建模板一起被抽到
@@ -383,9 +441,9 @@ export function setTile(room: Room, tx: number, ty: number, ch: string) {
 export const coffinPx = (room: Room) => ({ x: room.cx * TILE + TILE / 2, y: room.cy * TILE + TILE / 2 });
 
 /** 這個格子擋不擋路。fly = 會飛（坑擋不住） */
-export const solid = (ch: string, fly: Mover) => ch === T_WALL || ch === T_BREAK || (ch === T_PIT && fly !== true) || (ch === T_LAVA && fly === false);
+export const solid = (ch: string, fly: Mover) => ch === T_WALL || ch === T_VOID || ch === T_BREAK || (ch === T_PIT && fly !== true) || (ch === T_LAVA && fly === false);
 /** 這個格子擋不擋子彈（坑不擋） */
-export const blocksShot = (ch: string) => ch === T_WALL || ch === T_BREAK;
+export const blocksShot = (ch: string) => ch === T_WALL || ch === T_VOID || ch === T_BREAK;
 
 /** 半徑 r 的圓形物體放在 (x, y) 會不會卡到東西 */
 export function blocked(room: Room, x: number, y: number, r: number, fly: Mover = false): boolean {
