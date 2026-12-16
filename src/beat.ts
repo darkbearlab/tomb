@@ -20,6 +20,8 @@ export const BEAT = {
   depth: 4, breadth: 3, // 試作的地城大小
   dashCd: 0.3,     // 衝刺冷卻縮短，才能每一拍都按得到 B（衝刺 0.14＋冷卻 0.3 < 一拍）
   beam: 140,       // 拍上射擊最遠打多遠
+  // 壓暗：點亮的房間只微微一晃；沒點亮的房間隨褻瀆加深（到 dimDes 為止）。下限讓拍子永遠看得見
+  dimLit: 0.3, dimMin: 0.42, dimMax: 0.78, dimDes: 4,
   seg: 28,         // 跳段子彈一拍跳幾像素
 };
 
@@ -95,6 +97,18 @@ export function beatPress() {
 
 /** 一拍走到哪裡，0～1。0 是落地的那一刻。shift 是往後錯開幾格（反拍的敵人用 1） */
 export const beatPhase = (shift = 0) => { const w = BEAT.grid * BEAT.whole; return ((beat.t + shift * BEAT.grid) % w) / w; };
+/**
+ * 拍子的表現。身體是預告：慢慢下沉，最低點就是拍點，站直的那一刻是半拍。
+ * 燭火是確認：拍點一到猛然一暗，半拍之前亮回來。
+ */
+export const sink = (shift = 0) => {
+  const u = beatPhase(shift);
+  return beat.vis * (u < 0.5 ? (1 - u * 2) ** 2 : (u * 2 - 1) ** 1.6);
+};
+export const dip = () => beat.vis * Math.max(0, 1 - beatPhase() * 2) ** 1.5;
+/** 這一拍的亂數（-1～1）：決定火苗往哪邊歪、暗多少。時間一定準，只有樣子不一樣 */
+export const gust = () => { const v = Math.sin(Math.floor(beat.t / (BEAT.grid * BEAT.whole)) * 127.1 + 3.7) * 43758.5; return (v - Math.floor(v)) * 2 - 1; };
+
 /** 從現在起大約 sec 秒後，最接近的落點（至少一格後）。every、phase 見 RHYTHM */
 export function beatLand(sec: number, every: number = BEAT.whole, phase = 0): number {
   const at = (n: number) => (n * every + phase) * BEAT.grid;

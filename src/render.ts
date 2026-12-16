@@ -6,7 +6,7 @@ import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, rel
 import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
-import { beat, BEAT, CHARTS, beatPhase, RHYTHM } from './beat';
+import { beat, BEAT, CHARTS, sink, dip, gust, RHYTHM } from './beat';
 import { Dir4, desecration, carryRoutes, canFastTravel } from './map';
 
 type Ctx = CanvasRenderingContext2D;
@@ -22,34 +22,73 @@ function text(c: Ctx, s: string, x: number, y: number, size: number, col: string
   c.fillStyle = col;
   c.fillText(s, Math.round(x), Math.round(y));
 }
+/** 一小朵火：平常輪流跳動；節拍試作裡在拍上被震得縮起來、往一邊歪，再長回來 */
+function flame(c: Ctx, x: number, y: number, i: number) {
+  const on = beat.on && beat.vis > 0, d = on ? dip() : 0;
+  const tall = Math.floor(performance.now() / 150 + i * 2.3) % 3 === 0 ? 4 : 3;
+  const h = Math.max(1, Math.round(tall - 3 * d)), lean = on ? Math.round(gust() * 2 * d) : 0;
+  rect(c, x - 1 + lean, y - h, 2, h, d > 0.6 ? '#b8621f' : '#ffa733');
+  if (d < 0.6) rect(c, x - 1, y - 1, 2, 1, '#ffe9a8');
+}
 /**
- * 聖棺的燭火：一圈小火焰，一點耐久一盞，被打一下就熄一盞（從最後一盞開始熄）。
- * 熄掉的留一個暗點，看得出原本有幾盞。
+ * 聖棺的燭火：蠟燭插在棺蓋邊緣一圈，一點耐久一根，所以抬棺時跟著走。
+ * 被打一下就熄一根（從最後一根開始熄），熄掉的剩一截矮的殘蠟，看得出原本有幾根。
  */
-function flameRing(c: Ctx, x: number, y: number, rx: number, ry: number, total: number, alive: number) {
-  const t = performance.now();
+function coffinCandles(c: Ctx, x: number, y: number, horiz: boolean, total: number, alive: number) {
+  const hw = horiz ? 10 : 6, hh = horiz ? 6 : 10, len = 4 * (hw + hh);
+  const at: [number, number, number][] = [];
   for (let i = 0; i < total; i++) {
-    const a = -Math.PI / 2 + i * Math.PI * 2 / total;
-    const fx = Math.round(x + Math.cos(a) * rx), fy = Math.round(y + Math.sin(a) * ry);
-    if (i >= alive) { rect(c, fx - 1, fy, 2, 1, '#4a3a22'); continue; }
-    const f = beat.on && beat.vis > 0 ? Math.round(2.4 * land()) : Math.floor(t / 150 + i * 2.3) % 3 === 0 ? 1 : 0; // 輪流跳一下；節拍試作是整圈一起在拍上竄高
-    rect(c, fx - 1, fy - 2 - f, 2, 3 + f, '#ffa733');
-    rect(c, fx - 1, fy, 2, 1, '#ffe9a8');
+    // 從上緣中央開始，順時針沿著棺蓋的邊均勻排
+    let s = i * len / total;
+    let px = 0, py = -hh;
+    if (s <= hw) px = s;
+    else if ((s -= hw) <= 2 * hh) { px = hw; py = -hh + s; }
+    else if ((s -= 2 * hh) <= 2 * hw) { px = hw - s; py = hh; }
+    else if ((s -= 2 * hw) <= 2 * hh) { px = -hw; py = hh - s; }
+    else px = -hw + (s - 2 * hh);
+    // 左右兩側是上下排的，會疊成一條，所以一根靠裡、一根靠外錯開
+    if (Math.abs(px) === hw && Math.abs(py) < hh) px += Math.sign(px) * (i % 2 ? 2 : -1);
+    at.push([Math.round(x + px), Math.round(y + py), i]);
+  }
+  at.sort((a, b) => a[1] - b[1]); // 前面的蓋住後面的
+  for (const [px, py, i] of at) {
+    if (i >= alive) { rect(c, px - 1, py - 1, 2, 2, '#6b5c48'); continue; }
+    rect(c, px - 1, py - 2, 2, 3, '#efe4c8');
+    flame(c, px, py - 2, i);
   }
 }
 
 // ───────────── 節拍試作：跟著拍子動 ─────────────
-/** 剛落地時是 1，很快退到 0 */
-const land = () => beat.vis * Math.max(0, 1 - beatPhase() / 0.35);
-/** 跳起的高度：一拍一個拋物線，正好在拍上落地，看得出什麼時候會到 */
-const hopY = (h: number, shift = 0) => { const u = beatPhase(shift); return 4 * u * (1 - u) * h * beat.vis; };
-/** 以腳底為準：往上跳、落地時壓扁一下。畫完要 c.restore() */
-function pushHop(c: Ctx, x: number, foot: number, h: number, shift = 0) {
+/** 以腳底為準往下沉：最低點就是拍點。drop 是會飛的敵人整隻往下掉幾像素。畫完要 c.restore() */
+function pushSink(c: Ctx, x: number, foot: number, depth: number, shift = 0, drop = 0) {
   c.save();
   if (!beat.on || beat.vis <= 0) return;
-  const k = beat.vis * 0.16 * Math.max(0, 1 - beatPhase(shift) / 0.2);
-  rect(c, x - 5, foot - 1, 10, 2, 'rgba(0,0,0,0.3)');
-  c.translate(x, foot - hopY(h, shift)); c.scale(1 + k, 1 - k); c.translate(-x, -foot);
+  const k = sink(shift);
+  c.translate(x, foot + drop * k); c.scale(1 + depth * 0.45 * k, 1 - depth * k); c.translate(-x, -foot);
+}
+/** 這間房在拍上會暗多少（0～1） */
+function dimDepth() {
+  const run = G.run!, des = clampN(desecration(run) / BEAT.dimDes, 0, 1);
+  return cur().lit ? BEAT.dimLit : BEAT.dimMin + (BEAT.dimMax - BEAT.dimMin) * des;
+}
+/** 東西被棺上的燭光照出的影子：永遠背向聖棺。火一暗就拉長，並跟著火苗晃 */
+function castShadow(c: Ctx, x: number, y: number, w: number, kx: number, ky: number, len: number) {
+  const d = Math.hypot(x - kx, y - ky);
+  if (d < 6) return;
+  const a = Math.atan2(y - ky, x - kx) + gust() * 0.22 * dip(), L = len * (1 + 1.1 * dip());
+  const ux = Math.cos(a), uy = Math.sin(a), wx = -uy * w / 2, wy = ux * w / 2;
+  c.beginPath(); c.moveTo(x + wx, y + wy); c.lineTo(x - wx, y - wy);
+  c.lineTo(x + ux * L - wx * 1.35, y + uy * L - wy * 1.35); c.lineTo(x + ux * L + wx * 1.35, y + uy * L + wy * 1.35);
+  c.closePath(); c.fill();
+}
+/** 光圈：聖棺附近暗得少、外圍暗得多；拍上整圈縮一下。燭火剩越少圈越小 */
+function drawDim(c: Ctx, rw: number, rh: number, kx: number, ky: number) {
+  const left = clampN(G.run!.coffin / coffinMax(), 0, 1), d = dip();
+  const deep = dimDepth(), a = beat.vis * 0.14 + deep * d * (0.88 + 0.12 * gust());
+  const R = (70 + 50 * left) * (1 - 0.25 * d);
+  const g = c.createRadialGradient(kx, ky, 8, kx, ky, R);
+  g.addColorStop(0, `rgba(6,5,12,${a * 0.2})`); g.addColorStop(0.45, `rgba(6,5,12,${a * 0.55})`); g.addColorStop(1, `rgba(6,5,12,${a})`);
+  c.fillStyle = g; c.fillRect(0, 0, rw, rh);
 }
 /** 譜面：一格一個記號，拍子走到的那一格會亮 */
 function drawCharts(c: Ctx, x: number, y: number, gap: number, live: boolean) {
@@ -73,11 +112,12 @@ function drawBeatHelp(c: Ctx) {
   let y = safeT + 26;
   text(c, beat.hop ? '節拍試作：跳段子彈' : '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
   y += 24;
-  // 示範：跳著的聖徒
-  pushHop(c, W / 2, y + 22, 9); rect(c, W / 2 - 5, y + 10, 10, 12, SAINTS[G.pick.saint].col); c.restore();
+  // 示範：下沉的聖徒，旁邊兩根蠟燭在拍上暗一下
+  pushSink(c, W / 2, y + 22, 0.3); rect(c, W / 2 - 5, y + 10, 10, 12, SAINTS[G.pick.saint].col); c.restore();
+  for (const s of [-1, 1]) { rect(c, W / 2 + s * 20 - 1, y + 16, 2, 6, '#efe4c8'); flame(c, W / 2 + s * 20, y + 16, s + 1); }
   rect(c, W / 2 - 30, y + 22, 60, 1, '#4a4658');
   y += 40;
-  for (const s of ['落地是一拍，跳到最高是半拍，一格＝半拍', '照格數按 A 出招，按偏一點也會出', '踩在格子上，收尾那招會更痛'])
+  for (const s of ['沉到最低、燭火一暗是一拍，站直是半拍', '一格＝半拍，照格數按 A 出招，按偏一點也會出', '踩在格子上，收尾那招會更痛'])
     { text(c, s, W / 2, y, 9, '#cfc9ba', 'center'); y += 13; }
   y += 8;
   drawCharts(c, 22, y, 20, true);
@@ -200,8 +240,15 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, x, y, TILE, TILE, ((x + y) / TILE) & 1 ? (on ? '#6a5f45' : '#3b3846') : (on ? '#63583f' : '#373442'));
     }
 
-  // 節拍試作：整片地板在拍上亮一下，眼睛盯著敵人時也看得到拍子
-  if (beat.on) rect(c, TILE, TILE, rw - TILE * 2, rh - TILE * 2, `rgba(255,233,168,${0.07 * land()})`);
+  // 節拍試作：柱子和掩體在棺上燭光裡的影子
+  if (beat.on && beat.vis > 0) {
+    const k = cpos();
+    c.save(); c.beginPath(); c.rect(TILE, TILE, rw - TILE * 2, rh - TILE * 2); c.clip();
+    c.fillStyle = `rgba(8,6,14,${0.34 * beat.vis})`;
+    room.grid.forEach((row, gy) => { for (let gx = 0; gx < row.length; gx++) if (row[gx] === T_WALL || row[gx] === T_BREAK)
+      castShadow(c, (gx + 1.5) * TILE, (gy + 1.5) * TILE, 13, k.x, k.y, 15); });
+    c.restore();
+  }
 
   // 格局：牆柱、可破壞物、坑
   for (let gy = 0; gy < room.grid.length; gy++) {
@@ -242,6 +289,9 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     }
   }
 
+  // 節拍試作：拍上壓暗。只壓地板和牆，門的警示、預告和角色都在這之後才畫，維持原本的亮度
+  if (beat.on && beat.vis > 0) { const k = cpos(); drawDim(c, rw, rh, k.x, k.y); }
+
   // 門
   const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 90);
   for (const d of Object.keys(room.doors) as Dir4[]) {
@@ -272,14 +322,6 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.strokeStyle = coffin().col; c.lineWidth = 1;
   c.beginPath(); c.arc(kx, ky, auraR(), 0, Math.PI * 2); c.stroke();
   c.globalAlpha = 1;
-
-  if (beat.on && beat.vis > 0) {
-    // 一圈從聖棺往外擴，碰到光環的邊就是落拍
-    const u = beatPhase();
-    c.globalAlpha = (0.1 + 0.4 * u) * beat.vis; c.lineWidth = 1;
-    c.beginPath(); c.arc(kx, ky, 12 + (auraR() - 12) * u, 0, Math.PI * 2); c.stroke();
-    c.globalAlpha = 1;
-  }
 
   // 蠟燭點：放了的有燭火，沒放的是空燭台
   room.lamps.forEach((t, i) => {
@@ -373,6 +415,15 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     c.globalAlpha = 1;
   }
 
+  // 節拍試作：人和敵人的影子背向聖棺；聖棺自己的影子壓在棺底，火一暗就往外擴
+  if (beat.on && beat.vis > 0) {
+    c.fillStyle = `rgba(8,6,14,${0.4 * beat.vis})`;
+    castShadow(c, G.p.x, G.p.y + 5, 9, kx, ky, 11);
+    for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn') castShadow(c, e.x, e.y + EDEF[e.t].r - 1, EDEF[e.t].r * 1.7, kx, ky, 11);
+    const h = !!(G.carry && G.carry.horiz), w = 3 + 4 * dip(), sx = gust() * 3 * dip();
+    c.beginPath(); c.ellipse(kx + sx, ky + 3, (h ? 11 : 7) + w, (h ? 7 : 11) + w * 0.8, 0, 0, Math.PI * 2); c.fill();
+  }
+
   // 聖棺
   const cf = G.coffinFlash > 0;
   if (G.carry && G.carry.horiz) {
@@ -389,8 +440,8 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, kx - 1, ky - 6, 2, 10, '#5a4320');
     rect(c, kx - 3, ky - 3, 6, 2, '#5a4320');
   }
-  // 燭火圍著聖棺一圈
-  { const h = !!(G.carry && G.carry.horiz); flameRing(c, kx, ky, h ? 16 : 12, h ? 12 : 16, coffinMax(), Math.max(0, G.run!.coffin)); }
+  // 燭火插在棺蓋上
+  coffinCandles(c, kx, ky, !!(G.carry && G.carry.horiz), coffinMax(), Math.max(0, G.run!.coffin));
 
   // 敵人
   for (const e of G.enemies) {
@@ -403,7 +454,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
       continue;
     }
-    pushHop(c, e.x, e.y + d.r, 3, RHYTHM[e.t]?.phase ?? 0); // 反拍的敵人在反拍落地
+    pushSink(c, e.x, e.y + d.r, d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
     const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : d.col;
     if (d.fly) {
       // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子
@@ -460,7 +511,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, p.x - 5 - DX[p.ddir] * 20, p.y - 6 - DY[p.ddir] * 20, 10, 12, 'rgba(120,200,255,0.18)');
   }
   if (!blink) {
-    pushHop(c, p.x, p.y + 6, 5);
+    pushSink(c, p.x, p.y + 6, 0.3);
     const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : p.st === 'stagger' ? '#6b6680' : saint().col;
     if (empowered()) { // 強化型態：身上有一圈光
       c.globalAlpha = 0.35 + 0.25 * Math.sin(performance.now() / 80);

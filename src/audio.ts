@@ -52,8 +52,14 @@ export const sfx = {
   deny: () => beep(150, 0.1, 'square', 0.05),
   door: () => beep(200, 0.2, 'triangle', 0.06, -80),
   miracle: () => { beep(440, 0.4, 'sawtooth', 0.06, 880); beep(880, 0.5, 'triangle', 0.06, 440, 0.1); buzz(80); },
-  // 節拍試作的鼓聲：整拍重、半拍輕
-  beat: (strong: boolean) => strong ? beep(78, 0.09, 'sine', 0.16, -30) : beep(1900, 0.02, 'triangle', 0.018),
-  onBeat: () => beep(1180, 0.05, 'triangle', 0.05, 120),
+  // 節拍試作的心跳：整拍「咚」、半拍輕一點的「嗒」。手機喇叭放不出很低的音，所以從中音滑下去
+  // power 0～1：聖棺的燭火剩越少越悶越小聲；deep 0～1：褻瀆越高越低沉
+  heart: (lub: boolean, power: number, deep: number) => {
+    const f = (lub ? 175 : 140) - 35 * deep;
+    beep(f, lub ? 0.13 : 0.08, 'triangle', (lub ? 0.2 : 0.07) * (0.5 + 0.5 * power), -f * 0.65);
+  },
+  // 每四拍一聲遠遠的喪鐘
+  toll: () => { beep(311, 1.3, 'sine', 0.016); beep(742, 0.7, 'sine', 0.006); },
+  onBeat: () => beep(620, 0.06, 'triangle', 0.05, 60),
   over: () => { beep(220, 0.3, 'sawtooth', 0.07, -120); beep(110, 0.6, 'sawtooth', 0.07, -60, 0.3); },
 };
