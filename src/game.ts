@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
 import { hasSprite, animOf, facingOf } from './sprites';
 import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from './gore';
 import { input, layout } from './input';
@@ -840,7 +840,7 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
   e.hp -= dmg;
   e.flash = 0.12;
   if (!quiet) e.thP += THREAT.perDmg * dmg; // 被打會累積對玩家的仇恨
-  if (!quiet && !(EDEF[e.t].armor && dmg < 2) && !EDEF[e.t].still) {
+  if (!quiet && dmg >= (EDEF[e.t].armor ? STAGGER.armor : STAGGER.min) && !EDEF[e.t].still) {
     const kd = snap8(kx, ky); // 擊退也只走八方向
     e.st = 'stun'; e.tm = stun; e.kx = DX[kd] * kb; e.ky = DY[kd] * kb; e.md = -1;
   }

@@ -36,10 +36,10 @@ export type SizeK = 'S' | 'M' | 'T' | 'L';
 // budget：這間房一波敵人的預算（每種敵人有自己的 cost，抽到預算用完為止）
 /** cost：點亮這間房要幾根蠟燭，也是房間裡蠟燭點的數量（每個點放一根，全部放滿才算點亮） */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number; budget: number }> = {
-  S: { w: 10, h: 8, cost: 1, base: 2, budget: 6 },  // 小：在熱區裡置中
-  M: { w: 14, h: 10, cost: 2, base: 3, budget: 9 }, // 中：剛好等於熱區
-  T: { w: 10, h: 14, cost: 2, base: 3, budget: 9 }, // 直長：往熱區下方延伸
-  L: { w: 20, h: 18, cost: 3, base: 5, budget: 14 }, // 大：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
+  S: { w: 10, h: 8, cost: 1, base: 2, budget: 10 },  // 小：在熱區裡置中
+  M: { w: 14, h: 10, cost: 2, base: 3, budget: 14 }, // 中：剛好等於熱區
+  T: { w: 10, h: 14, cost: 2, base: 3, budget: 14 }, // 直長：往熱區下方延伸
+  L: { w: 20, h: 18, cost: 3, base: 5, budget: 22 }, // 大：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
 };
 
 // 生命以「半格」為單位
@@ -210,6 +210,8 @@ export const coffinDmg = (t: EType, aimed: boolean) => {
   return aimed ? base : Math.max(COFFIN_DMG.min, Math.ceil(base * COFFIN_DMG.splash));
 };
 
+/** 打斷：傷害至少這麼多才會讓敵人僵直、擊退（輕攻擊只扣血不打斷）；armor 的敵人門檻更高 */
+export const STAGGER = { min: 2, armor: 3 };
 export const WAVE = {
   gap: 1.8, // 前一波清完到下一波的間隔
   nativeBonus: 1,
@@ -217,7 +219,7 @@ export const WAVE = {
   farShare: 0.7,    // 別的房間派來的援軍，用那間房預算的幾成
   nativeDes: 0.1, // 褻瀆對原生波的加成
   farDes: 0.15, // 褻瀆對援軍波的加成
-  cap: 8,
+  cap: 12, // 一波最多幾隻
   batch: 3,       // 傳送進場時一批最多幾隻
   batchGap: 3.2,  // 每一批間隔幾秒
   teleport: 0.35, // 援軍裡有多少比例不走門、直接傳送進來
