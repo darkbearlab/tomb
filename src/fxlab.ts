@@ -1,0 +1,198 @@
+// 特效試作頁（fxlab.html）：sprite 變形投影、四種死亡效果。和遊戲本體無關，只拿雜兵的 sprite 來試
+export {}; // 當成模組，避免和全域的 frames、top 撞名
+const W = 168, H = 112, CELL = 32, FOOT = 30;
+const cv = document.getElementById('c') as HTMLCanvasElement;
+cv.width = W; cv.height = H;
+const c = cv.getContext('2d')!;
+c.imageSmoothingEnabled = false;
+
+// ───── 素材：每一格的像素、黑色剪影、白色剪影 ─────
+interface Px { x: number; y: number; r: number; g: number; b: number }
+interface Frame { px: Px[]; black: HTMLCanvasElement; white: HTMLCanvasElement; img: HTMLCanvasElement; top: number }
+const frames: Frame[][] = []; // [row][frame]
+const sheet = new Image();
+let ready = false;
+sheet.onload = () => {
+  for (let r = 0; r < sheet.height / CELL; r++) {
+    frames.push([]);
+    for (let f = 0; f < sheet.width / CELL; f++) {
+      const mk = () => { const k = document.createElement('canvas'); k.width = k.height = CELL; return k; };
+      const img = mk(), x = img.getContext('2d')!;
+      x.drawImage(sheet, f * CELL, r * CELL, CELL, CELL, 0, 0, CELL, CELL);
+      const d = x.getImageData(0, 0, CELL, CELL).data, px: Px[] = [];
+      let top = CELL;
+      for (let i = 0; i < CELL * CELL; i++) if (d[i * 4 + 3] > 128) {
+        const py = Math.floor(i / CELL); top = Math.min(top, py);
+        px.push({ x: i % CELL - CELL / 2, y: py - FOOT, r: d[i * 4], g: d[i * 4 + 1], b: d[i * 4 + 2] });
+      }
+      const tint = (col: string) => { const k = mk(), y = k.getContext('2d')!; y.drawImage(img, 0, 0); y.globalCompositeOperation = 'source-in'; y.fillStyle = col; y.fillRect(0, 0, CELL, CELL); return k; };
+      frames[r].push({ px, img, black: tint('#000'), white: tint('#fff'), top: top - FOOT });
+    }
+  }
+  ready = true;
+};
+sheet.src = 'enemies/grunt.png';
+
+// ───── 地板（固定，畫一次） ─────
+const floor = document.createElement('canvas'); floor.width = W; floor.height = H;
+{
+  const f = floor.getContext('2d')!;
+  let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let y = 0; y < H; y += 16) for (let x = 0; x < W; x += 16) {
+    const v = 44 + Math.floor(rnd() * 10);
+    f.fillStyle = `rgb(${v},${v - 3},${v + 4})`; f.fillRect(x, y, 16, 16);
+    f.fillStyle = 'rgba(0,0,0,0.35)'; f.fillRect(x, y + 15, 16, 1); f.fillRect(x + 15, y, 1, 16);
+    f.fillStyle = 'rgba(255,255,255,0.05)'; f.fillRect(x, y, 15, 1);
+    for (let i = 0; i < 4; i++) { f.fillStyle = 'rgba(0,0,0,0.18)'; f.fillRect(x + Math.floor(rnd() * 15), y + Math.floor(rnd() * 15), 1, 1); }
+  }
+}
+
+// ───── 狀態 ─────
+type Death = 'fade' | 'burst' | 'sink' | 'ash';
+const DEATHS: [Death, string][] = [['fade', '消散（往上飄散）'], ['burst', '噴濺（碎成像素灑一地）'], ['sink', '震動下沉（沉進地板）'], ['ash', '化灰（變黑崩落，被風吹走）']];
+interface P { x: number; y: number; vx: number; vy: number; r: number; g: number; b: number; a: number; t0: number; gy: number; land?: boolean; ember?: boolean; ry: number }
+interface Enemy { x: number; y: number; right: boolean; ph: number; dead: null | { k: Death; t: number; f: Frame; parts: P[] } }
+const homes: [number, number, boolean][] = [[36, 50, true], [130, 46, false], [58, 96, true], [114, 98, false], [26, 84, true]];
+const enemies: Enemy[] = homes.map(([x, y, r], i) => ({ x, y, right: r, ph: i * 0.37, dead: null }));
+const light = { x: 84, y: 66 };
+let shadowMode: 'sprite' | 'old' | 'none' = 'sprite', death: Death = 'fade', slow = false, last = performance.now(), T = 0;
+
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+function kill(e: Enemy, k: Death) {
+  if (e.dead) return;
+  const fi = Math.floor((T + e.ph) / 0.15) % 4, f = frames[0][fi];
+  const fromLeft = light.x < e.x ? 1 : -1; // 假裝攻擊從光源那一側打過來
+  const top = f.top, h = -top;
+  const parts: P[] = f.px.map(p => {
+    const q: P = { x: e.x + p.x, y: e.y + p.y, vx: 0, vy: 0, r: p.r, g: p.g, b: p.b, a: 1, t0: 0, gy: e.y + rand(-3, 4), ry: (p.y - top) / h };
+    if (k === 'fade') q.t0 = 0.12 + q.ry * 0.55 + rand(0, 0.12);
+    if (k === 'burst') { const a = Math.atan2(p.y + h / 2, p.x) ; const sp = rand(40, 130); q.vx = Math.cos(a) * sp * 0.8 + fromLeft * rand(25, 80); q.vy = Math.sin(a) * sp * 0.5 - rand(40, 110); q.t0 = 0.07; }
+    if (k === 'ash') { q.t0 = 0.45 + (1 - q.ry) * 0.25 + rand(0, 0.35); q.gy = e.y + rand(-1, 2); q.ember = Math.random() < 0.06; }
+    return q;
+  });
+  e.dead = { k, t: 0, f, parts };
+}
+
+// ───── 繪圖 ─────
+const sway = () => Math.sin(T * Math.PI * 54 / 60) * 0.42;
+function shadow(e: Enemy, f: Frame, alpha = 1, sinkOff = 0) {
+  if (shadowMode === 'none') return;
+  const dx = e.x - light.x, dy = e.y - light.y, d = Math.hypot(dx, dy);
+  if (d < 4) return;
+  const a = Math.atan2(dy, dx) + sway(), ux = Math.cos(a), uy = Math.sin(a);
+  c.save(); c.globalAlpha = 0.38 * alpha;
+  if (shadowMode === 'old') {
+    const w = 10, L = 11 * (0.9 + 0.25 * Math.sin(T * Math.PI * 54 / 60 * 2)), wx = -uy * w / 2, wy = ux * w / 2;
+    c.fillStyle = '#000'; c.beginPath(); c.moveTo(e.x + wx, e.y + wy); c.lineTo(e.x - wx, e.y - wy);
+    c.lineTo(e.x + ux * L - wx * 1.35, e.y + uy * L - wy * 1.35); c.lineTo(e.x + ux * L + wx * 1.35, e.y + uy * L + wy * 1.35); c.fill();
+  } else {
+    // 把 sprite 的「高度」方向轉到遠離光源的方向，壓扁後當影子；離光越遠影子越長
+    const k = Math.min(1.25, 0.35 + d / 70) * (1 + 0.12 * Math.sin(T * Math.PI * 54 / 60 * 2));
+    const px = -uy, py = ux; // 寬度方向：垂直於投影方向
+    const sx = e.right ? 1 : -1;
+    c.setTransform(px * sx, py * sx, -ux * k, -uy * k, e.x, e.y);
+    c.drawImage(f.black, -CELL / 2, -FOOT + sinkOff, CELL, CELL);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = '#000'; c.globalAlpha = 0.25 * alpha; c.beginPath(); c.ellipse(e.x, e.y, 5, 1.6, 0, 0, Math.PI * 2); c.fill(); // 腳下接地的一小團
+  }
+  c.restore();
+}
+function sprite(f: HTMLCanvasElement, x: number, y: number, right: boolean, clipY?: number, off = 0) {
+  c.save();
+  if (clipY !== undefined) { c.beginPath(); c.rect(0, 0, W, clipY); c.clip(); }
+  c.translate(Math.round(x), Math.round(y) - FOOT + off); if (!right) c.scale(-1, 1);
+  c.drawImage(f, -CELL / 2, 0); c.restore();
+}
+const px1 = (x: number, y: number, r: number, g: number, b: number, a: number) => { c.globalAlpha = a; c.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`; c.fillRect(Math.round(x), Math.round(y), 1, 1); };
+
+function drawDead(e: Enemy, dt: number) {
+  const D = e.dead!; D.t += dt; const t = D.t, f = D.f;
+  if (D.k === 'fade') {
+    if (t < 0.12) { shadow(e, f); sprite(f.white, e.x, e.y, e.right); return; }
+    shadow(e, f, Math.max(0, 1 - t / 0.9));
+    for (const p of D.parts) {
+      if (t < p.t0) { px1(p.x, p.y, p.r * 0.8 + 50, p.g * 0.6, p.b * 0.7 + 20, 1); continue; } // 還沒散的部分泛紅
+      const u = t - p.t0; if (u > 0.7) continue;
+      p.vy -= 30 * dt; p.y += p.vy * dt; p.x += Math.sin((p.y + p.ry * 40) * 0.5) * 6 * dt;
+      const k = u / 0.7; px1(p.x, p.y, 255 - 60 * k, 200 - 120 * k, 210 - 90 * k, 1 - k);
+    }
+  } else if (D.k === 'burst') {
+    if (t < 0.07) { shadow(e, f); sprite(f.white, e.x, e.y, e.right); return; }
+    for (const p of D.parts) {
+      if (!p.land) { p.vy += 240 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.y >= p.gy && p.vy > 0) { p.y = p.gy; if (Math.abs(p.vy) > 60 && Math.random() < 0.5) { p.vy *= -0.3; p.vx *= 0.5; } else { p.land = true; } } }
+      const dk = Math.min(1, t / 1.2), a = t < 1.3 ? 1 : Math.max(0, 1 - (t - 1.3) / 1.0);
+      px1(p.x, p.y, p.r * (1 - 0.45 * dk), p.g * (1 - 0.55 * dk), p.b * (1 - 0.5 * dk), a);
+    }
+  } else if (D.k === 'sink') {
+    const shake = t < 1.25 ? (Math.floor(t * 40) % 2 ? 1 : -1) * (t < 0.3 ? 1 : 0.7) : 0;
+    const sink = t < 0.3 ? 0 : Math.min(1, (t - 0.3) / 0.95), off = Math.round(sink * sink * (FOOT + 2));
+    shadow(e, f, 1 - sink);
+    c.globalAlpha = 1;
+    if (t < 0.08) sprite(f.white, e.x + shake, e.y, e.right);
+    else if (sink < 1) {
+      sprite(f.img, e.x + shake, e.y, e.right, e.y + 1, off);
+      c.save(); c.globalAlpha = 0.45 * sink; sprite(f.black, e.x + shake, e.y, e.right, e.y + 1, off); c.restore(); // 越沉越暗
+    }
+    // 地面揚起的塵：下沉時從腳下兩側冒出
+    if (t > 0.3 && t < 1.25 && Math.random() < 0.9) for (let i = 0; i < 2; i++) D.parts.push({ x: e.x + rand(-7, 7), y: e.y + rand(-1, 1), vx: rand(-14, 14), vy: rand(-10, -2), r: 120, g: 112, b: 104, a: 1, t0: t, gy: 0, ry: 0, land: true });
+    for (const p of D.parts) if (p.land) { const u = t - p.t0; if (u > 0.6) continue; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 12 * dt; px1(p.x, p.y, p.r, p.g, p.b, 0.7 * (1 - u / 0.6)); }
+  } else {
+    // 化灰：閃白 → 慢慢變成黑色剪影 → 從上面開始崩落成一堆 → 被風吹走
+    const blk = Math.min(1, Math.max(0, (t - 0.1) / 0.35));
+    if (t < 0.1) { shadow(e, f); sprite(f.white, e.x, e.y, e.right); return; }
+    shadow(e, f, Math.max(0, 1 - t / 1.0));
+    const wind = Math.max(0, t - 1.5);
+    for (const p of D.parts) {
+      const gr = (p.r + p.g + p.b) / 3, ar = p.r + (40 + gr * 0.2 - p.r) * blk, ag = p.g + (34 + gr * 0.15 - p.g) * blk, ab = p.b + (36 + gr * 0.15 - p.b) * blk;
+      if (t < p.t0) { px1(p.x, p.y, ar, ag, ab, 1); continue; }
+      if (!p.land) { p.vy += 160 * dt; p.y += p.vy * dt; p.x += rand(-4, 4) * dt; if (p.y >= p.gy) { p.y = p.gy; p.land = true; } }
+      if (wind > 0) { p.vx += rand(10, 30) * dt * (light.x < e.x ? 1 : -1); p.vy -= rand(0, 8) * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+      const a = wind > 0 ? Math.max(0, 1 - wind / (0.8 + p.ry)) : 1;
+      if (p.ember) px1(p.x, p.y, 255, 140 + 60 * Math.sin(t * 20 + p.x), 60, a);
+      else px1(p.x, p.y, ar, ag, ab, a);
+    }
+  }
+  c.globalAlpha = 1;
+}
+
+function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000) * (slow ? 0.25 : 1); last = now; T += dt;
+  c.globalAlpha = 1; c.drawImage(floor, 0, 0);
+  if (!ready) return requestAnimationFrame(frame);
+  // 光源（假裝是聖棺的燭光）
+  const g = c.createRadialGradient(light.x, light.y, 4, light.x, light.y, 90);
+  g.addColorStop(0, 'rgba(255,200,120,0.28)'); g.addColorStop(1, 'rgba(0,0,0,0.45)');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#6a5a44'; c.fillRect(light.x - 5, light.y - 9, 10, 16); c.fillStyle = '#8a7656'; c.fillRect(light.x - 4, light.y - 8, 8, 4);
+  c.fillStyle = '#ffcf5a'; c.fillRect(light.x - 1, light.y - 13 + (Math.sin(T * 9) > 0 ? 0 : 1), 2, 3);
+  // 由上往下畫，比較近的蓋住比較遠的
+  for (const e of [...enemies].sort((a, b) => a.y - b.y)) {
+    if (e.dead) { drawDead(e, dt); continue; }
+    const fi = Math.floor((T + e.ph) / 0.15) % 4, f = frames[0][fi];
+    shadow(e, f); c.globalAlpha = 1; sprite(f.img, e.x, e.y, e.right);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ───── 介面 ─────
+function buttons(host: string, items: [string, string][], get: () => string, set: (v: string) => void) {
+  const el = document.getElementById(host)!;
+  const draw = () => { el.innerHTML = ''; for (const [v, label] of items) { const b = document.createElement('button'); b.textContent = label; if (get() === v) b.className = 'on'; b.onclick = () => { set(v); draw(); }; el.appendChild(b); } };
+  draw();
+}
+buttons('shadow', [['sprite', 'sprite 變形投影（新）'], ['old', '梯形（遊戲現在的）'], ['none', '不畫']], () => shadowMode, v => shadowMode = v as typeof shadowMode);
+buttons('death', DEATHS, () => death, v => { death = v as Death; const e = enemies.find(e => !e.dead); if (e) kill(e, death); });
+document.getElementById('all')!.onclick = () => enemies.forEach(e => kill(e, death));
+document.getElementById('revive')!.onclick = () => enemies.forEach(e => e.dead = null);
+const sb = document.getElementById('slow')!;
+sb.onclick = () => { slow = !slow; sb.className = slow ? 'on' : ''; };
+const toGame = (ev: PointerEvent) => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * W, (ev.clientY - r.top) / r.height * H]; };
+let drag = false;
+cv.addEventListener('pointerdown', ev => {
+  const [x, y] = toGame(ev);
+  const hit = enemies.find(e => !e.dead && Math.abs(e.x - x) < 8 && y > e.y - 26 && y < e.y + 3);
+  if (hit) kill(hit, death); else { drag = true; light.x = x; light.y = y; }
+});
+cv.addEventListener('pointermove', ev => { if (drag) { const [x, y] = toGame(ev); light.x = x; light.y = y; } });
+addEventListener('pointerup', () => drag = false);
