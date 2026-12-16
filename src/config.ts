@@ -210,6 +210,11 @@ export const coffinDmg = (t: EType, aimed: boolean) => {
   return aimed ? base : Math.max(COFFIN_DMG.min, Math.ceil(base * COFFIN_DMG.splash));
 };
 
+/**
+ * 輔助瞄準：按 A 出招時，面向左右 ang 弧度內、打得到（加 slack 像素）的敵人裡挑最正、最近的一隻，這一刀直接對準牠。
+ * 網址加 ?noaim 關掉，方便比較
+ */
+export const AIM = { on: !q.has('noaim'), ang: 0.9, slack: 10 };
 /** 打斷：傷害至少這麼多才會讓敵人僵直、擊退（輕攻擊只扣血不打斷）；armor 的敵人門檻更高 */
 export const STAGGER = { min: 2, armor: 3 };
 export const WAVE = {

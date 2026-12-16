@@ -606,7 +606,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   if (p.st === 'swing') {
     const sd = saint(), sw = sd.swings[p.step]!;
     const k = p.t / sw.dur;
-    const a0 = p.dir * Math.PI / 4;
+    const a0 = p.aim; // 輔助瞄準後的實際方向
     const reach = sw.reach * G.mods.reach; // 聖物會改變揮擊距離，顯示要跟著變
     const dirs = sw.side === 'back' ? [a0 + Math.PI] : sw.side === 'both' ? [a0, a0 + Math.PI] : [a0];
     c.fillStyle = `rgba(255,255,255,${(sd.weapon === 'whip' ? 0.25 : 0.5) * (1 - k)})`;

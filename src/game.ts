@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, AIM, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
 import { hasSprite, animOf, facingOf } from './sprites';
 import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from './gore';
 import { input, layout } from './input';
@@ -69,7 +69,7 @@ export const G = {
   cam: { x: 0, y: 0, tx: 0, ty: 0 }, // 攝影機對準的房間座標（視窗中心）
   p: {
     x: 0, y: 0, dir: 2, st: 'idle' as PState, t: 0, step: 0, endAt: -9, buf: 0, hitDone: false,
-    inv: 0, dashCd: 0, ddir: 0, precise: false, holdT: 0, chargeT: 0, cued: false, cueT: 0, spinN: -1,
+    inv: 0, dashCd: 0, ddir: 0, precise: false, holdT: 0, chargeT: 0, cued: false, cueT: 0, spinN: -1, aim: 0,
     bAt: -9,   // B 按下的時間（防禦型判斷精準用）
     stagT: 0,  // 破綻／被震開的剩餘時間
     emp: 0,    // 強化型態剩餘時間（無敵型）
@@ -889,13 +889,38 @@ function beginSwing(step: number) {
   if (beat.on && p.st === 'swing' && !p.hitDone) { p.hitDone = true; applySwing(p.step); }
   p.st = 'swing'; p.step = step; p.t = 0; p.hitDone = false; p.buf = 0;
   if (input.dir >= 0) p.dir = input.dir; // 按下 A 的瞬間鎖定方向
+  autoAim(saint().swings[step]!);
   if (step >= 3) sfx.heavy(); else sfx.swing();
 }
 
 /** 這一下打得到 (dx, dy) 方向（距離 d）嗎：正面、背後、或前後兩道 */
+const angDiff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+/** 這一刀的方向（弧度，p.aim）：先照面向，再對準附近最正、最近的敵人（AIM） */
+function autoAim(sw: Swing) {
+  const p = G.p;
+  p.aim = p.dir * Math.PI / 4;
+  if (!AIM.on || sw.arc >= 6) return;
+  const base = p.aim, backs = sw.side === 'back' ? [Math.PI] : sw.side === 'both' ? [0, Math.PI] : [0];
+  let best = 1e9, pick = base;
+  for (const e of G.enemies) {
+    if (e.hp <= 0 || e.st === 'hold' || e.st === 'wait' || e.st === 'spawn') continue;
+    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
+    if (d > sw.reach * G.mods.reach + bodyR(e.t) + AIM.slack) continue;
+    const a = Math.atan2(dy, dx);
+    for (const off of backs) {
+      const diff = angDiff(a, base + off);
+      if (diff > AIM.ang) continue;
+      const score = diff * 30 + d; // 偏一點點 ≈ 遠 30 像素
+      if (score < best) { best = score; pick = a - off; }
+    }
+  }
+  p.aim = pick;
+  p.dir = snap8(Math.cos(pick), Math.sin(pick));
+}
+
 function inArc(sw: Swing, dx: number, dy: number, d: number) {
   if (sw.arc >= 6 || d <= 8) return true;
-  const ux = DX[G.p.dir], uy = DY[G.p.dir];
+  const ux = Math.cos(G.p.aim), uy = Math.sin(G.p.aim);
   const cos = clamp((dx * ux + dy * uy) / d, -1, 1);
   const front = Math.acos(cos) <= sw.arc / 2, back = Math.acos(-cos) <= sw.arc / 2;
   return sw.side === 'back' ? back : sw.side === 'both' ? front || back : front;
@@ -1027,7 +1052,7 @@ function updatePlayer(dt: number) {
   } else if (p.st === 'swing') {
     const sw = sd.swings[p.step]!;
     p.t += dt * G.mods.atkSpd * (emp ? BCFG.ghost.empAtk : 1);
-    if (p.t < 0.1) { mx = DX[p.dir] * (sw.lunge ?? 40); my = DY[p.dir] * (sw.lunge ?? 40); }
+    if (p.t < 0.1) { mx = Math.cos(p.aim) * (sw.lunge ?? 40); my = Math.sin(p.aim) * (sw.lunge ?? 40); }
     if (!p.hitDone && p.t >= sw.hit) { p.hitDone = true; applySwing(p.step); }
     if (beat.on) {
       if (p.buf > 0 && beat.t >= beat.lock) beatSwing();
