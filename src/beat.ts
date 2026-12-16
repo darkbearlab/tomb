@@ -22,8 +22,11 @@ export const BEAT = {
   beam: 140,       // 拍上射擊最遠打多遠
   // 影子擺盪的幅度（倍率）：點亮的房間最小；沒點亮的房間隨褻瀆變大（到 swayDes 為止）
   swayLit: 0.6, swayMin: 0.8, swayMax: 1.3, swayDes: 4,
+  // 擺到中間時影子最短，保留最長那一刻的幾成（0＝縮回原長，1＝不縮）
+  swayFloor: 0.6,
   // 戰鬥外：拍子放慢成幾倍速、表現剩多強。沒有聲音，只剩燭火和影子緩緩起伏
   calmRate: 0.45, calmVis: 0.38,
+  hopShare: 0.5, hopCol: '#9aa848', // 射手有幾成是跳段子彈的變體、它的顏色
   seg: 28,         // 跳段子彈一拍跳幾像素
 };
 
@@ -37,7 +40,6 @@ export const RHYTHM: Partial<Record<EType, { every: number; phase: number; wind?
 };
 /** 試作裡各種敵人從第幾層開始出現。跳段子彈是另一個入口，只放會射的和當基準的雜兵 */
 export const BEAT_POOL: Partial<Record<EType, number>> = { grunt: 1, bat: 1, defiler: 2, spitter: 2, bomber: 3 };
-export const HOP_POOL: Partial<Record<EType, number>> = { grunt: 1, spitter: 1, bat: 1 };
 
 /** 譜面：● 按、━ 按住、◇ 放開、○ 空。畫面上的說明和實際判定都照這個 */
 export const CHARTS: { name: string; note: string; seq: string }[] = [
@@ -48,7 +50,6 @@ export const CHARTS: { name: string; note: string; seq: string }[] = [
 
 export const beat = {
   on: false,
-  hop: false,     // 跳段子彈的版本（主選單另一個入口）
   t: 0,           // 世界的拍子走到幾秒
   vis: 1,         // 拍子的表現有多強（0～1）：戰鬥中是 1，打完淡到 calmVis
   off: 0.03,      // 玩家的按鍵平均慢幾秒（觸控和螢幕的延遲），會自己慢慢校正

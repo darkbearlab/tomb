@@ -14,7 +14,7 @@ import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
 } from './relics';
-import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL, HOP_POOL } from './beat';
+import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL } from './beat';
 
 export type Screen = 'title' | 'beat' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive';
 export type Phase = 'intro' | 'combat' | 'prep';
@@ -33,6 +33,7 @@ export interface Enemy {
   wd?: number;  // 這一次預告總共幾秒（節拍試作會為了對拍子而伸縮）
   at?: number;  // 節拍試作：要在世界拍子走到幾秒時打下去
   left?: number; // 節拍試作：上一格看到的剩餘時間
+  hop?: boolean; // 節拍試作：跳段子彈的射手變體
 }
 /** push：打中時推開（負數拉近）；turn：每秒轉幾弧度（彎曲的子彈） */
 /** cd：打到聖棺扣幾盞（0 = 被聖棺擋下，不扣） */
@@ -261,14 +262,13 @@ export function startNew() {
 export const titleItems = () => [
   ...(G.hasSave ? [{ id: 'resume', label: '繼續上次的進度' }, { id: 'new', label: '重新開始' }] : [{ id: 'new', label: '開始' }]),
   { id: 'beat', label: '節拍試作' },
-  { id: 'hop', label: '節拍試作：跳段子彈' },
 ];
 export const titleGeom = () => ({ y0: Math.round(view.H * 0.3) + 48, h: 20 });
 
 /** 進出節拍試作。它是獨立的一局，不讀也不寫正式存檔 */
-function setBeat(on: boolean, hop = false) {
-  if (beat.on === on && beat.hop === hop) return;
-  beat.on = on; beat.hop = hop; beatReset();
+function setBeat(on: boolean) {
+  if (beat.on === on) return;
+  beat.on = on; beatReset();
   setSaveDisabled(on || TEST.on);
   G.hasSave = loadRun() !== null;
 }
@@ -341,7 +341,7 @@ export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
       const d = EDEF[t];
       if (d.cost > left) continue;
       if (ONLY) { if (!ONLY.includes(t)) continue; } // 測試：只出指定的種類
-      else if (depth < (beat.on ? (beat.hop ? HOP_POOL : BEAT_POOL)[t] ?? 99 : d.minDepth) || !d.needs.every(x => tags.includes(x)) || d.avoid.some(x => tags.includes(x))) continue;
+      else if (depth < (beat.on ? BEAT_POOL[t] ?? 99 : d.minDepth) || !d.needs.every(x => tags.includes(x)) || d.avoid.some(x => tags.includes(x))) continue;
       let w = d.weight;
       for (const x of tags) w *= d.likes[x] ?? 1;
       opts.push([t, w]); total += w;
@@ -407,6 +407,7 @@ function mkEnemy(t: EType, x: number, y: number, st: EState, tm: number, tx = x,
     t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0, md: -1, bt: 0, id: ++G.eid, own: 0,
     hp: Math.round(d.hp * (1 + 0.12 * (depth - 1))),
     thP: d.thP, thC: d.thC,
+    hop: beat.on && t === 'spitter' && Math.random() < BEAT.hopShare,
   };
 }
 
@@ -561,7 +562,7 @@ function strikeHits(e: Enemy, x: number, y: number, r: number): boolean {
   if (k === 'lob') return Math.hypot(x - e.tx, y - e.ty) <= d.lob!.radius + r;
   if (k === 'charge') return along > -r && along <= d.charge!.dist + r && perp <= d.r + r;
   // 跳段子彈出手時只是出現在槍口，真正的威脅在它跳的時候（見 projNear）
-  if (d.shot > 0) return along > 0 && along <= (!beat.on ? PROJ_SPEED * d.shot : beat.hop ? 8 : beamEnd(e).len) + r && perp <= 5 + r;
+  if (d.shot > 0) return along > 0 && along <= (!beat.on ? PROJ_SPEED * d.shot : e.hop ? 8 : beamEnd(e).len) + r && perp <= 5 + r;
   return along > -r && along <= d.reach + r && perp <= d.wid / 2 + r;
 }
 
@@ -1008,7 +1009,7 @@ function strike(e: Enemy): boolean {
   const kind = atkKind(e.t), push = d.push ?? 0;
   const c = cpos();
   const cd = coffinDmg(e.t, e.aim === 'c'); // 對聖棺另外算，不吃深度加成
-  if (kind === 'shot' && beat.on && !beat.hop) {
+  if (kind === 'shot' && beat.on && !e.hop) {
     // 拍上命中：整條線一次結算。玩家擋在前面就由玩家吃下，後面的聖棺沒事
     const end = beamEnd(e);
     let len = end.len, hit = end.hit;
@@ -1642,7 +1643,7 @@ export function update(dt: number) {
     if (tap) g.titleSel = row;
     if (tap || input.aP || input.startP) {
       const id = items[g.titleSel].id;
-      if (id === 'resume') resume(); else { setBeat(id === 'beat' || id === 'hop', id === 'hop'); go('saint'); }
+      if (id === 'resume') resume(); else { setBeat(id === 'beat'); go('saint'); }
     }
     return;
   }

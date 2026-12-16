@@ -72,7 +72,7 @@ const swayAmt = () => !G.run ? 1 : cur().lit ? BEAT.swayLit : BEAT.swayMin + (BE
 function castShadow(c: Ctx, x: number, y: number, w: number, kx: number, ky: number, len: number, amt: number) {
   const d = Math.hypot(x - kx, y - ky);
   if (d < 6) return;
-  const a = Math.atan2(y - ky, x - kx) + sway() * 0.42 * amt, L = len * (1 + 0.9 * amt * stretch());
+  const a = Math.atan2(y - ky, x - kx) + sway() * 0.42 * amt, L = len * (1 + 0.9 * amt * (beat.vis * BEAT.swayFloor + (1 - BEAT.swayFloor) * stretch()));
   const ux = Math.cos(a), uy = Math.sin(a), wx = -uy * w / 2, wy = ux * w / 2;
   c.beginPath(); c.moveTo(x + wx, y + wy); c.lineTo(x - wx, y - wy);
   c.lineTo(x + ux * L - wx * 1.35, y + uy * L - wy * 1.35); c.lineTo(x + ux * L + wx * 1.35, y + uy * L + wy * 1.35);
@@ -105,7 +105,7 @@ function drawCharts(c: Ctx, x: number, y: number, gap: number, live: boolean) {
 function drawBeatHelp(c: Ctx) {
   const { W, safeT } = view;
   let y = safeT + 26;
-  text(c, beat.hop ? '節拍試作：跳段子彈' : '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
+  text(c, '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
   y += 24;
   // 示範：下沉的聖徒，影子在腳下左右擺
   c.fillStyle = '#2a2833'; castShadow(c, W / 2, y + 22, 9, W / 2, y - 10, 11, 1);
@@ -119,9 +119,8 @@ function drawBeatHelp(c: Ctx) {
   drawCharts(c, 22, y, 20, true);
   y += 58;
   text(c, '●按　━按住　○空　圓圈＝放開', W / 2, y, 8, '#8f897a', 'center'); y += 13;
-  for (const t of ['踩拍按 B 就是精準，而且連段不會斷（佔一格）', ...(beat.hop
-    ? ['子彈停著不傷人，到拍上才往前跳一段', '圈縮到最小就是它要跳的時候']
-    : ['雜兵、射手、投彈：整拍　蝙蝠：兩拍之間', '褻瀆者：三拍一次，腳下的點會倒數'])]) { text(c, t, W / 2, y, 9, '#9fe8ff', 'center'); y += 13; }
+  for (const t of ['踩拍按 B 就是精準，而且連段不會斷（佔一格）', '雜兵、射手、投彈：整拍　蝙蝠：兩拍之間', '褻瀆者：三拍一次，腳下的點會倒數',
+    '黃綠射手：子彈停著不傷人，到拍上才往前跳一段']) { text(c, t, W / 2, y, 9, '#9fe8ff', 'center'); y += 13; }
   y += 6;
   text(c, 'A：開始　B：返回', W / 2, y, 11, '#fff', 'center');
 }
@@ -391,7 +390,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       continue;
     }
     if (d.shot > 0) {
-      const len = beat.on && !beat.hop ? beamEnd(e).len : Math.min(140, PROJ_SPEED * d.shot);
+      const len = beat.on && !e.hop ? beamEnd(e).len : Math.min(140, PROJ_SPEED * d.shot);
       c.fillStyle = hot ? 'rgba(120,230,255,0.85)' : `rgba(255,80,60,${0.15 + 0.3 * k})`;
       c.fillRect(0, hot ? -2.5 : -1.5, len, hot ? 5 : 3);
     } else {
@@ -453,7 +452,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       continue;
     }
     pushSink(c, e.x, e.y + d.r, d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
-    const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : d.col;
+    const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : e.hop ? BEAT.hopCol : d.col;
     if (d.fly) {
       // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子
       const flap = Math.floor(performance.now() / 110) % 2 ? 2 : -1;
