@@ -178,7 +178,8 @@ function drawDead(e: Enemy, dt: number) {
       const jit = Math.sin(row * 12.9898 + e.x) * 0.5 + 0.5;
       const u = Math.min(1, Math.max(0, (t - 0.16 - jit * 0.03) / (0.3 + ry * 0.18)));
       const fy = hy - hy * 0.3, fx = dir * Math.pow(ry, 1.3) * 11; // 最後的位置：高度壓到三成，越高的排往外滑越多
-      const y = Math.round(e.y - hy + fy * u * u), x = Math.round(e.x + shake + fx * (1 - (1 - u) * (1 - u)));
+      const off = (Math.sin(Math.floor(row / 2) * 78.233 + e.y) * 0.5) * 3.2 * u; // 每兩排一組，各自稍微左右錯開
+      const y = Math.round(e.y - hy + fy * u * u), x = Math.round(e.x + shake + fx * (1 - (1 - u) * (1 - u)) + off);
       const w = 1 + 0.25 * (1 - ry) * u; // 底下的排被壓得稍微攤開
       c.save(); c.translate(x, y); c.scale((e.right ? 1 : -1) * w, 1);
       c.drawImage(f.img, 0, row, CELL, 1, -CELL / 2, 0, CELL, 1);
@@ -278,7 +279,7 @@ function drawGore(e: Enemy, dt: number) {
   c.globalAlpha = 1;
   // 下半身：愣一下才往後倒
   const lo = G.half[1], k = Math.min(1, Math.max(0, (t - 0.08) / 0.4)); // 斷開後馬上開始往下壓
-  lo.sq = k * k; // 不倒下，直接往下壓扁
+  lo.ang = G.dir * k * k * 1.3; lo.sq = k * k * 0.45; // 往上半身飛走的方向倒，同時稍微壓扁
   drawPiece(lo, t, D, true, dt);
   drawPiece(G.half[0], t, D, true, dt);
   for (const ch of G.chunks) drawPiece(ch, t, D, false, dt);
