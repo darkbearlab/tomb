@@ -14,7 +14,7 @@ import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
 } from './relics';
-import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand } from './beat';
+import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL, HOP_POOL } from './beat';
 
 export type Screen = 'title' | 'beat' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive';
 export type Phase = 'intro' | 'combat' | 'prep';
@@ -36,7 +36,9 @@ export interface Enemy {
 }
 /** push：打中時推開（負數拉近）；turn：每秒轉幾弧度（彎曲的子彈） */
 /** cd：打到聖棺扣幾盞（0 = 被聖棺擋下，不扣） */
-export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; cd: number; life: number; push?: number; turn?: number }
+export interface Proj { x: number; y: number; vx: number; vy: number; dmg: number; cd: number; life: number; push?: number; turn?: number;
+  /** 跳段子彈：at 下一次落地的時間（拍子時鐘）、hops 還能跳幾次 */
+  at?: number; hops?: number }
 /** 留在地上的持續傷害區 */
 export interface Pool { x: number; y: number; r: number; life: number; tick: number; tt: number; dmg: number; col: string }
 export interface Fx { k: 'ring' | 'spark' | 'slash'; x: number; y: number; t: number; life: number; dir: number; r: number; col: string }
@@ -256,13 +258,14 @@ export function startNew() {
 export const titleItems = () => [
   ...(G.hasSave ? [{ id: 'resume', label: '繼續上次的進度' }, { id: 'new', label: '重新開始' }] : [{ id: 'new', label: '開始' }]),
   { id: 'beat', label: '節拍試作' },
+  { id: 'hop', label: '節拍試作：跳段子彈' },
 ];
 export const titleGeom = () => ({ y0: Math.round(view.H * 0.3) + 48, h: 20 });
 
 /** 進出節拍試作。它是獨立的一局，不讀也不寫正式存檔 */
-function setBeat(on: boolean) {
-  if (beat.on === on) return;
-  beat.on = on; beatReset();
+function setBeat(on: boolean, hop = false) {
+  if (beat.on === on && beat.hop === hop) return;
+  beat.on = on; beat.hop = hop; beatReset();
   setSaveDisabled(on || TEST.on);
   G.hasSave = loadRun() !== null;
 }
@@ -334,9 +337,8 @@ export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
     for (const t of Object.keys(EDEF) as EType[]) {
       const d = EDEF[t];
       if (d.cost > left) continue;
-      if (beat.on && t !== 'grunt' && t !== 'defiler') continue; // 節拍試作先只有這兩種
       if (ONLY) { if (!ONLY.includes(t)) continue; } // 測試：只出指定的種類
-      else if (depth < d.minDepth || !d.needs.every(x => tags.includes(x)) || d.avoid.some(x => tags.includes(x))) continue;
+      else if (depth < (beat.on ? (beat.hop ? HOP_POOL : BEAT_POOL)[t] ?? 99 : d.minDepth) || !d.needs.every(x => tags.includes(x)) || d.avoid.some(x => tags.includes(x))) continue;
       let w = d.weight;
       for (const x of tags) w *= d.likes[x] ?? 1;
       opts.push([t, w]); total += w;
@@ -346,7 +348,7 @@ export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
     for (const [t, w] of opts) { roll -= w; if (roll <= 0) { pick = t; break; } }
     out.push(pick); left -= EDEF[pick].cost;
   }
-  if (!out.length) out.push(ONLY && !beat.on ? ONLY[0] : 'grunt'); // 預算再少也至少來一隻
+  if (!out.length) out.push(ONLY ? ONLY[0] : 'grunt'); // 預算再少也至少來一隻
   return out;
 }
 
@@ -508,6 +510,17 @@ function preciseFx(col: string) {
   sfx.precise();
 }
 
+/** 節拍試作的射擊是「拍上瞬間命中」：沿著方向走到牆、掩體或聖棺為止，回傳長度和碰到什麼 */
+export function beamEnd(e: Enemy): { len: number; hit: '' | 'wall' | 'coffin' } {
+  const room = cur(), c = cpos(), max = Math.min(BEAT.beam, PROJ_SPEED * EDEF[e.t].shot);
+  for (let i = 3; i < max; i += 3) {
+    const x = e.x + Math.cos(e.dir * Math.PI / 4) * i, y = e.y + Math.sin(e.dir * Math.PI / 4) * i;
+    if (blocksShot(tileAt(room, Math.floor(x / TILE), Math.floor(y / TILE)))) return { len: i, hit: 'wall' };
+    if (Math.hypot(x - c.x, y - c.y) < COFFIN_R + 1) return { len: i, hit: 'coffin' };
+  }
+  return { len: max, hit: '' };
+}
+
 /** 敵人 e 這一下出手會不會打到 (x, y) 半徑 r 的東西。近戰看攻擊框，遠程看射線 */
 function strikeHits(e: Enemy, x: number, y: number, r: number): boolean {
   const d = EDEF[e.t];
@@ -518,7 +531,8 @@ function strikeHits(e: Enemy, x: number, y: number, r: number): boolean {
   if (k === 'summon') return false;
   if (k === 'lob') return Math.hypot(x - e.tx, y - e.ty) <= d.lob!.radius + r;
   if (k === 'charge') return along > -r && along <= d.charge!.dist + r && perp <= d.r + r;
-  if (d.shot > 0) return along > 0 && along <= PROJ_SPEED * d.shot + r && perp <= 5 + r;
+  // 跳段子彈出手時只是出現在槍口，真正的威脅在它跳的時候（見 projNear）
+  if (d.shot > 0) return along > 0 && along <= (!beat.on ? PROJ_SPEED * d.shot : beat.hop ? 8 : beamEnd(e).len) + r && perp <= 5 + r;
   return along > -r && along <= d.reach + r && perp <= d.wid / 2 + r;
 }
 
@@ -526,6 +540,13 @@ function strikeHits(e: Enemy, x: number, y: number, r: number): boolean {
 export const inWindow = (e: Enemy) => e.st === 'windup' && e.tm <= PRECISE.window;
 /** 快打到玩家的子彈：這時候按 B 也是精準 */
 export const projNear = (b: Proj) => {
+  if (b.at !== undefined) {
+    // 跳段子彈：快要落地，而且玩家在它這一跳的路上
+    if (b.at - beat.t > PRECISE.window) return false;
+    const v = Math.hypot(b.vx, b.vy), ux = b.vx / v, uy = b.vy / v, rx = G.p.x - b.x, ry = G.p.y - b.y;
+    const s = clamp(rx * ux + ry * uy, 0, BEAT.seg);
+    return Math.hypot(rx - ux * s, ry - uy * s) < PLAYER.radius + 6;
+  }
   const dx = G.p.x - b.x, dy = G.p.y - b.y, d = Math.hypot(dx, dy);
   return d < PRECISE.projDist && dx * b.vx + dy * b.vy > 0;
 };
@@ -764,7 +785,9 @@ function applySwing(step: number) {
  *   第一下之後隔 1～2 格 → 第二下；第二下之後隔 1 格 → 收尾、隔 2 格 → 重擊；其他都從頭來
  */
 function beatSwing() {
-  const p = G.p, gap = Math.max(1, Math.round((beat.pressT - beat.prev) / BEAT.grid));
+  const p = G.p;
+  let gap = Math.max(1, Math.round((beat.pressT - beat.prev) / BEAT.grid));
+  if (beat.kept && gap === 3) gap = 2; // 中間踩拍按過 B，多讓一格
   let next = 1;
   if (p.step === 1 && gap <= 2) next = 2;
   else if (p.step === 2 && gap <= 2) next = gap === 1 ? 3 : 4;
@@ -775,7 +798,7 @@ function beatSwing() {
 function beatMove(step: number, good: boolean, at: number) {
   if (good) { beat.count++; sfx.onBeat(); }
   beginSwing(step); // 會先把上一招打完，所以加成要在這之後才換成新的
-  beat.prev = at;
+  beat.prev = at; beat.kept = false;
   // 下一招最早的時間照世界的格子算，不是照這次按下的時間，所以按得再快也快不過譜面
   const slot = Math.round(Math.max(at, beat.lock) / BEAT.grid);
   beat.lock = (slot + (BEAT.lock[step] ?? 1)) * BEAT.grid - BEAT.early;
@@ -811,11 +834,23 @@ function updatePlayer(dt: number) {
     castMiracle();
     return;
   }
-  if (input.bP && B_KITS[sd.b].press() && combat && threatNow()) {
-    // 在敵人預告的最後一小段按下 B = 精準。這一下一定躲得掉
-    p.precise = true; addStat('precise', 1);
-    p.inv = Math.max(p.inv, PRECISE.window + 0.2);
-    B_KITS[sd.b].precise();
+  if (input.bP) beat.bT = beat.t;
+  const stepWas = p.step, bNow = beat.on ? beat.bT >= 0 : input.bP, bAt = beat.bT;
+  beat.bT = -9;
+  if (bNow && B_KITS[sd.b].press() && combat) {
+    const sharp = threatNow();
+    if (sharp) {
+      // 在敵人預告的最後一小段按下 B = 精準。這一下一定躲得掉
+      p.precise = true; addStat('precise', 1);
+      p.inv = Math.max(p.inv, PRECISE.window + 0.2);
+      B_KITS[sd.b].precise();
+    }
+    if (beat.on) {
+      // 踩拍（或精準）的 B 佔掉譜上的一格，連段不斷；亂按就從頭來
+      const good = beatJudge(false, bAt);
+      if ((good || sharp) && stepWas > 0 && stepWas < 3) { p.step = stepWas; beat.kept = true; if (good) beat.count++; }
+      else { p.step = 0; beat.count = 0; }
+    }
   }
   if (combat && input.aP) { p.buf = COMBO.buffer; if (beat.on) beatPress(); }
 
@@ -823,7 +858,7 @@ function updatePlayer(dt: number) {
   if (p.st === 'dash') {
     p.t += dt;
     mx = DX[p.ddir] * PLAYER.dashSpeed; my = DY[p.ddir] * PLAYER.dashSpeed;
-    if (p.t >= PLAYER.dashTime) { p.st = 'idle'; p.dashCd = PLAYER.dashCd * G.mods.dashCd; p.endAt = -9; }
+    if (p.t >= PLAYER.dashTime) { p.st = 'idle'; p.dashCd = (beat.on ? BEAT.dashCd : PLAYER.dashCd) * G.mods.dashCd; p.endAt = -9; }
   } else if (p.st === 'guard') {
     // 舉盾：放開 B 就收起來。可以轉向、慢慢移動
     if (!input.b) p.st = 'idle';
@@ -834,7 +869,8 @@ function updatePlayer(dt: number) {
     if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * speed * 0.6; my = DY[p.dir] * speed * 0.6; }
     if (p.t >= BCFG.ghost.time) {
       p.dashCd = BCFG.ghost.cd * G.mods.dashCd; p.endAt = -9;
-      if (p.precise) p.st = 'idle'; else { p.st = 'stagger'; p.stagT = BCFG.ghost.whiff; }
+      // 節拍試作：連段中踩拍按的，按空也不露破綻，不然規則會只對這位聖徒失效（冷卻照算）
+      if (p.precise || (beat.on && beat.kept)) p.st = 'idle'; else { p.st = 'stagger'; p.stagT = BCFG.ghost.whiff; }
     }
   } else if (p.st === 'stagger') {
     p.stagT -= dt;
@@ -867,7 +903,7 @@ function updatePlayer(dt: number) {
     const since = G.now - p.endAt;
     // 第二下之後過了連段窗口：提示「現在按是重擊」
     if (!beat.on && p.step === 2 && !p.cued && since > COMBO.chain) { p.cued = true; p.cueT = 0.12; sfx.cue(); }
-    if (beat.on) { if (p.step > 0 && beat.t - beat.prev > BEAT.grid * 2.5 + COMBO.buffer) { p.step = 0; beat.count = 0; } }
+    if (beat.on) { if (p.step > 0 && beat.t - beat.prev > BEAT.grid * (beat.kept ? 3.5 : 2.5) + COMBO.buffer) { p.step = 0; beat.count = 0; } }
     else if (p.step > 0 && since > COMBO.delayEnd) p.step = 0;
     if (beat.on && combat && p.buf > 0 && beat.t >= beat.lock) beatSwing();
     else if (!beat.on && combat && p.buf > 0) {
@@ -940,6 +976,24 @@ function strike(e: Enemy): boolean {
   const kind = atkKind(e.t), push = d.push ?? 0;
   const c = cpos();
   const cd = coffinDmg(e.t, e.aim === 'c'); // 對聖棺另外算，不吃深度加成
+  if (kind === 'shot' && beat.on && !beat.hop) {
+    // 拍上命中：整條線一次結算。玩家擋在前面就由玩家吃下，後面的聖棺沒事
+    const end = beamEnd(e);
+    let len = end.len, hit = end.hit;
+    const rx = G.p.x - e.x, ry = G.p.y - e.y, m = Math.hypot(ux, uy), along = (rx * ux + ry * uy) / m, perp = Math.abs(rx * uy - ry * ux) / m;
+    if (along > 0 && along <= len + PLAYER.radius && perp < PLAYER.radius + 3 && hurtPlayer(dmg, e.x, e.y, push)) { len = along; hit = ''; }
+    const ca = Math.cos(e.dir * Math.PI / 4), sa = Math.sin(e.dir * Math.PI / 4);
+    addFx('slash', e.x + ca * len / 2, e.y + sa * len / 2, 0.14, len / 2, '#d8ffd0', e.dir); sfx.swing();
+    if (G.screen === 'play' && hit === 'coffin') { if (e.aim === 'c') hurtCoffin(cd); else { addFx('spark', e.x + ca * len, e.y + sa * len, 0.15, 5, '#cfc9ba'); sfx.step(); } }
+    if (hit === 'wall') breakTile(Math.floor((e.x + ca * len) / TILE), Math.floor((e.y + sa * len) / TILE));
+    return false;
+  }
+  if (kind === 'shot' && beat.on) {
+    const w = BEAT.grid * BEAT.whole;
+    for (const b of PATTERNS.single(e, e.dir * Math.PI / 4, dmg, d.shot, push))
+      G.projs.push({ ...b, at: beatLand(w * (G.bullet > 0 ? 1 / PLAYER.bulletScale : 1)), hops: Math.max(1, Math.round(d.shot / w)) });
+    return false;
+  }
   if (kind === 'shot') {
     G.projs.push(...PATTERNS[d.pattern ?? 'single'](e, e.dir * Math.PI / 4, dmg, d.shot, push));
     return false;
@@ -1028,15 +1082,18 @@ function moveToward(e: Enemy, tx: number, ty: number, spd: number, dt: number) {
   step8(e, n.x - e.x, n.y - e.y, spd, dt, false);
 }
 
-/** 開始預告。節拍試作裡把長度伸縮一點，讓攻擊落在整拍上 */
+/** 開始預告。節拍試作裡照這種敵人的節奏（RHYTHM）落下；現在開始對不上就先不出手，等下一格再試 */
 function startWind(e: Enemy) {
-  const w = EDEF[e.t].wind;
-  e.st = 'windup'; e.tm = e.wd = w;
-  if (!beat.on) return;
-  // 子彈時間裡預告走得慢，所以落點抓遠一點；畫面上的長度還是原本的
-  const slow = G.bullet > 0 ? 1 / PLAYER.bulletScale : 1;
-  e.at = beatLand(w * slow); e.left = e.at - beat.t;
-  e.tm = e.wd = e.left / slow;
+  const r = RHYTHM[e.t], w = beat.on && r?.wind ? r.wind : EDEF[e.t].wind;
+  if (beat.on) {
+    // 子彈時間裡預告走得慢，所以落點抓遠一點；畫面上的長度還是原本的
+    const slow = G.bullet > 0 ? 1 / PLAYER.bulletScale : 1;
+    const at = beatPlan(w * slow, r?.every ?? BEAT.whole, r?.phase ?? 0);
+    if (at === null) return;
+    e.at = at; e.left = at - beat.t;
+    e.tm = e.wd = e.left / slow;
+  } else e.tm = e.wd = w;
+  e.st = 'windup';
 }
 /** 節拍試作：預告的剩餘時間直接從拍子算，打擊停頓或子彈時間之後也還是落在拍子上 */
 function beatWind(e: Enemy) {
@@ -1050,8 +1107,10 @@ function beatRetime() {
   if (slow === beat.slow) return;
   beat.slow = slow;
   for (const e of G.enemies) if (e.st === 'windup' && e.at !== undefined) {
-    e.at = beatLand(e.tm * (slow ? 1 / PLAYER.bulletScale : 1)); e.left = e.at - beat.t;
+    // 三拍的敵人這時候先求近，落在最近的整拍就好，不然會突然差很久
+    e.at = beatLand(e.tm * (slow ? 1 / PLAYER.bulletScale : 1), BEAT.whole, RHYTHM[e.t]?.phase ?? 0); e.left = e.at - beat.t;
   }
+  for (const b of G.projs) if (b.at !== undefined) b.at = beatLand((b.at - beat.t) * (slow ? 1 / PLAYER.bulletScale : PLAYER.bulletScale));
 }
 
 function updateEnemies(dt: number) {
@@ -1195,9 +1254,32 @@ function updateEnemies(dt: number) {
   G.enemies = live;
 }
 
+/** 跳段子彈：平常停著不傷人，到了拍上往前跳一段，這一段路上碰到的才算打中。回傳還在不在 */
+function hopProj(b: Proj): boolean {
+  if (beat.t < b.at!) return true;
+  const room = cur(), c = cpos(), v = Math.hypot(b.vx, b.vy), ux = b.vx / v, uy = b.vy / v;
+  let tested = false;
+  for (let i = 0; i < BEAT.seg; i += 2) {
+    b.x += ux * 2; b.y += uy * 2;
+    const tx = Math.floor(b.x / TILE), ty = Math.floor(b.y / TILE);
+    if (blocksShot(tileAt(room, tx, ty))) { breakTile(tx, ty); return false; }
+    if (Math.hypot(b.x - c.x, b.y - c.y) < COFFIN_R + 1) {
+      if (b.cd > 0) hurtCoffin(b.cd); else { addFx('spark', b.x, b.y, 0.15, 5, '#cfc9ba'); sfx.step(); }
+      return false;
+    }
+    if (!tested && Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) {
+      tested = true;
+      if (hurtPlayer(b.dmg, b.x - b.vx, b.y - b.vy, b.push ?? 0)) return false;
+    }
+  }
+  b.at = beatLand(BEAT.grid * BEAT.whole * (G.bullet > 0 ? 1 / PLAYER.bulletScale : 1) - BEAT.late);
+  return --b.hops! > 0;
+}
+
 function updateProjs(dt: number) {
   const room = cur(), c = cpos();
   G.projs = G.projs.filter(b => {
+    if (b.at !== undefined) return hopProj(b);
     if (b.turn) { const a = b.turn * dt, cs = Math.cos(a), sn = Math.sin(a), vx = b.vx; b.vx = vx * cs - b.vy * sn; b.vy = vx * sn + b.vy * cs; }
     b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
     if (b.life <= 0) { addFx('spark', b.x, b.y, 0.15, 5, '#9cff8a'); return false; }
@@ -1524,11 +1606,11 @@ export function update(dt: number) {
     g.titleSel = Math.min(g.titleSel, items.length - 1);
     if (g.nav === 2 || g.nav === 6) { g.titleSel = (g.titleSel + (g.nav === 2 ? 1 : items.length - 1)) % items.length; sfx.cue(); }
     const row = input.downP ? Math.floor((input.downY - tg.y0) / tg.h) : -1;
-    const tap = input.tapP && row >= 0 && row < items.length;
+    const tap = input.downP && Math.abs(input.downX - view.W / 2) < 66 && row >= 0 && row < items.length;
     if (tap) g.titleSel = row;
     if (tap || input.aP || input.startP) {
       const id = items[g.titleSel].id;
-      if (id === 'resume') resume(); else { setBeat(id === 'beat'); go('saint'); }
+      if (id === 'resume') resume(); else { setBeat(id === 'beat' || id === 'hop', id === 'hop'); go('saint'); }
     }
     return;
   }
@@ -1643,6 +1725,7 @@ export function update(dt: number) {
     g.hitstop -= dt;
     // 節拍試作：停頓時拍子還在走，這時按的也要算，不然踩準的會被吃掉
     if (beat.on && input.aP && g.phase !== 'prep') { beatPress(); g.p.buf = COMBO.buffer; }
+    if (beat.on && input.bP) beat.bT = beat.t;
     return;
   }
 

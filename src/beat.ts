@@ -1,3 +1,5 @@
+import type { EType } from './config';
+
 // 節拍試作模式的時鐘和判定。世界有一個一直走的拍子，所有東西都看它；
 // 一般模式 beat.on = false，這個檔案就完全不起作用。
 
@@ -16,7 +18,22 @@ export const BEAT = {
   adapt: 0.06,     // 延遲自動校正的快慢
   offMin: -0.02, offMax: 0.12,
   depth: 4, breadth: 3, // 試作的地城大小
+  dashCd: 0.3,     // 衝刺冷卻縮短，才能每一拍都按得到 B（衝刺 0.14＋冷卻 0.3 < 一拍）
+  beam: 140,       // 拍上射擊最遠打多遠
+  seg: 28,         // 跳段子彈一拍跳幾像素
 };
+
+/**
+ * 每種敵人自己的節奏：攻擊只落在「格數 ÷ every 餘 phase」的那些格上；wind 是預告想要的長度（不寫就用原本的）。
+ * 沒列的都是整拍（每 2 格一次）。
+ */
+export const RHYTHM: Partial<Record<EType, { every: number; phase: number; wind?: number }>> = {
+  bat: { every: 2, phase: 1 },                  // 反拍：專打兩拍之間
+  defiler: { every: 6, phase: 0, wind: 1.5 },   // 三拍一次：和四拍的連段慢慢錯開
+};
+/** 試作裡各種敵人從第幾層開始出現。跳段子彈是另一個入口，只放會射的和當基準的雜兵 */
+export const BEAT_POOL: Partial<Record<EType, number>> = { grunt: 1, bat: 1, defiler: 2, spitter: 2, bomber: 3 };
+export const HOP_POOL: Partial<Record<EType, number>> = { grunt: 1, spitter: 1, bat: 1 };
 
 /** 譜面：● 按、━ 按住、◇ 放開、○ 空。畫面上的說明和實際判定都照這個 */
 export const CHARTS: { name: string; note: string; seq: string }[] = [
@@ -27,6 +44,7 @@ export const CHARTS: { name: string; note: string; seq: string }[] = [
 
 export const beat = {
   on: false,
+  hop: false,     // 跳段子彈的版本（主選單另一個入口）
   t: 0,           // 世界的拍子走到幾秒
   off: 0.03,      // 玩家的按鍵平均慢幾秒（觸控和螢幕的延遲），會自己慢慢校正
   tryT: -9,       // 上一次按 A（不管有沒有出招）
@@ -36,13 +54,15 @@ export const beat = {
   lock: 0,        // 這個時間之前不能出下一招
   count: 0,       // 這一套踩準了幾下
   bonus: 0,       // 正在揮的這一招多幾點傷害
+  kept: false,    // 這一套中間踩拍按過 B：多讓一格，連段不斷
+  bT: -9,         // 按 B 的時間；-9 = 沒有待處理的
   slow: false,    // 上一格是不是子彈時間
   jud: { s: '', good: false, t: 0 }, // 頭上的判定字
   st: { n: 0, good: 0 },             // 這一局按了幾下、踩準幾下
 };
 
 export function beatReset() {
-  Object.assign(beat, { t: 0, tryT: -9, pressT: -9, good: false, prev: -9, lock: 0, count: 0, bonus: 0, slow: false });
+  Object.assign(beat, { t: 0, tryT: -9, pressT: -9, good: false, prev: -9, lock: 0, count: 0, bonus: 0, kept: false, bT: -9, slow: false });
   beat.jud = { s: '', good: false, t: 0 };
   beat.st = { n: 0, good: 0 };
 }
@@ -55,9 +75,9 @@ export function beatTick(dt: number): number {
   return b > a ? b : -1;
 }
 
-/** 判定現在這一下踩得準不準，並留下頭上的字 */
-export function beatJudge(spam: boolean): boolean {
-  const x = (beat.t - beat.off) / BEAT.grid, err = (x - Math.round(x)) * BEAT.grid;
+/** 判定這一下（預設是現在）踩得準不準，並留下頭上的字 */
+export function beatJudge(spam: boolean, at = beat.t): boolean {
+  const x = (at - beat.off) / BEAT.grid, err = (x - Math.round(x)) * BEAT.grid;
   const good = !spam && Math.abs(err) <= BEAT.win;
   if (!spam) beat.off = Math.min(BEAT.offMax, Math.max(BEAT.offMin, beat.off + err * BEAT.adapt));
   beat.st.n++; if (good) beat.st.good++;
@@ -72,12 +92,18 @@ export function beatPress() {
   beat.good = beatJudge(spam);
 }
 
-/** 一拍走到哪裡，0～1。0 是落地的那一刻 */
-export const beatPhase = () => { const w = BEAT.grid * BEAT.whole; return (beat.t % w) / w; };
-/** 從現在起大約 sec 秒後，最接近的整拍（至少一格後） */
-export function beatLand(sec: number): number {
-  const w = BEAT.grid * BEAT.whole;
-  let n = Math.round((beat.t + sec) / w);
-  while (n * w < beat.t + BEAT.grid) n++;
-  return n * w + BEAT.late;
+/** 一拍走到哪裡，0～1。0 是落地的那一刻。shift 是往後錯開幾格（反拍的敵人用 1） */
+export const beatPhase = (shift = 0) => { const w = BEAT.grid * BEAT.whole; return ((beat.t + shift * BEAT.grid) % w) / w; };
+/** 從現在起大約 sec 秒後，最接近的落點（至少一格後）。every、phase 見 RHYTHM */
+export function beatLand(sec: number, every: number = BEAT.whole, phase = 0): number {
+  const at = (n: number) => (n * every + phase) * BEAT.grid;
+  let n = Math.round(((beat.t + sec) / BEAT.grid - phase) / every);
+  while (at(n) < beat.t + BEAT.grid) n++;
+  return at(n) + BEAT.late;
+}
+/** 想預告 wind 秒：回傳落點；現在開始的話長度會差太多（超過 ±25%）就回傳 null，等一下再出手 */
+export function beatPlan(wind: number, every: number, phase: number): number | null {
+  const n = Math.ceil(((beat.t + wind * 0.75) / BEAT.grid - phase) / every - 1e-6);
+  const at = (n * every + phase) * BEAT.grid;
+  return at > beat.t + wind * 1.25 + 1e-6 ? null : at + BEAT.late;
 }

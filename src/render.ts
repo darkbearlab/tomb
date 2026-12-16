@@ -2,11 +2,11 @@ import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
-  saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear, titleItems, titleGeom } from './game';
+  saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear, beamEnd, titleItems, titleGeom } from './game';
 import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
-import { beat, BEAT, CHARTS, beatPhase } from './beat';
+import { beat, BEAT, CHARTS, beatPhase, RHYTHM } from './beat';
 import { Dir4, desecration, carryRoutes, canFastTravel } from './map';
 
 type Ctx = CanvasRenderingContext2D;
@@ -42,14 +42,14 @@ function flameRing(c: Ctx, x: number, y: number, rx: number, ry: number, total: 
 /** 剛落地時是 1，很快退到 0 */
 const land = () => Math.max(0, 1 - beatPhase() / 0.35);
 /** 跳起的高度：一拍一個拋物線，正好在拍上落地，看得出什麼時候會到 */
-const hopY = (h: number) => { const u = beatPhase(); return 4 * u * (1 - u) * h; };
+const hopY = (h: number, shift = 0) => { const u = beatPhase(shift); return 4 * u * (1 - u) * h; };
 /** 以腳底為準：往上跳、落地時壓扁一下。畫完要 c.restore() */
-function pushHop(c: Ctx, x: number, foot: number, h: number) {
+function pushHop(c: Ctx, x: number, foot: number, h: number, shift = 0) {
   c.save();
   if (!beat.on) return;
-  const k = 0.16 * Math.max(0, 1 - beatPhase() / 0.2);
+  const k = 0.16 * Math.max(0, 1 - beatPhase(shift) / 0.2);
   rect(c, x - 5, foot - 1, 10, 2, 'rgba(0,0,0,0.3)');
-  c.translate(x, foot - hopY(h)); c.scale(1 + k, 1 - k); c.translate(-x, -foot);
+  c.translate(x, foot - hopY(h, shift)); c.scale(1 + k, 1 - k); c.translate(-x, -foot);
 }
 /** 譜面：一格一個記號，拍子走到的那一格會亮 */
 function drawCharts(c: Ctx, x: number, y: number, gap: number, live: boolean) {
@@ -71,7 +71,7 @@ function drawCharts(c: Ctx, x: number, y: number, gap: number, live: boolean) {
 function drawBeatHelp(c: Ctx) {
   const { W, safeT } = view;
   let y = safeT + 26;
-  text(c, '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
+  text(c, beat.hop ? '節拍試作：跳段子彈' : '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
   y += 24;
   // 示範：跳著的聖徒
   pushHop(c, W / 2, y + 22, 9); rect(c, W / 2 - 5, y + 10, 10, 12, SAINTS[G.pick.saint].col); c.restore();
@@ -83,7 +83,10 @@ function drawBeatHelp(c: Ctx) {
   drawCharts(c, 22, y, 20, true);
   y += 58;
   text(c, '●按　━按住　○空　圓圈＝放開', W / 2, y, 8, '#8f897a', 'center'); y += 13;
-  text(c, '敵人的攻擊也落在整拍：踩拍按 B 就是精準', W / 2, y, 9, '#9fe8ff', 'center'); y += 18;
+  for (const t of ['踩拍按 B 就是精準，而且連段不會斷（佔一格）', ...(beat.hop
+    ? ['子彈停著不傷人，到拍上才往前跳一段', '圈縮到最小就是它要跳的時候']
+    : ['雜兵、射手、投彈：整拍　蝙蝠：兩拍之間', '褻瀆者：三拍一次，腳下的點會倒數'])]) { text(c, t, W / 2, y, 9, '#9fe8ff', 'center'); y += 13; }
+  y += 6;
   text(c, 'A：開始　B：返回', W / 2, y, 11, '#fff', 'center');
 }
 
@@ -349,7 +352,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       continue;
     }
     if (d.shot > 0) {
-      const len = Math.min(140, PROJ_SPEED * d.shot);
+      const len = beat.on && !beat.hop ? beamEnd(e).len : Math.min(140, PROJ_SPEED * d.shot);
       c.fillStyle = hot ? 'rgba(120,230,255,0.85)' : `rgba(255,80,60,${0.15 + 0.3 * k})`;
       c.fillRect(0, hot ? -2.5 : -1.5, len, hot ? 5 : 3);
     } else {
@@ -400,7 +403,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
       continue;
     }
-    pushHop(c, e.x, e.y + d.r, 3);
+    pushHop(c, e.x, e.y + d.r, 3, RHYTHM[e.t]?.phase ?? 0); // 反拍的敵人在反拍落地
     const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : d.col;
     if (d.fly) {
       // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子
@@ -431,6 +434,11 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, hx - 1, hy - 3, 2, 2, on ? '#ffcf5a' : '#fff');
     }
     c.restore();
+    // 三拍的敵人：腳下三個點倒數，全滿就打下來
+    if (beat.on && e.st === 'windup' && RHYTHM[e.t]?.every === 6) {
+      const left = Math.ceil((e.left ?? 0) / (BEAT.grid * BEAT.whole) - 0.2);
+      for (let i = 0; i < 3; i++) rect(c, e.x - 7 + i * 5, e.y + d.r + 3, 4, 3, i < 4 - left ? '#ffcf5a' : '#4a3a52');
+    }
   }
 
   // 玩家
@@ -504,6 +512,17 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   }
 
   for (const b of G.projs) {
+    if (b.at !== undefined) {
+      // 跳段子彈：先畫出下一跳的落點，圈縮到剛好就是落拍；跳的動作在拍上一瞬間完成
+      const v = Math.hypot(b.vx, b.vy), ux = b.vx / v, uy = b.vy / v, left = b.at - beat.t, near = projNear(b);
+      const nx = b.x + ux * BEAT.seg, ny = b.y + uy * BEAT.seg, col = near ? '#78e6ff' : '#9cff8a';
+      c.globalAlpha = 0.35; c.strokeStyle = col; c.lineWidth = 6; c.beginPath(); c.moveTo(b.x, b.y); c.lineTo(nx, ny); c.stroke();
+      c.globalAlpha = 0.9; c.lineWidth = 1; c.beginPath(); c.arc(nx, ny, 4 + 8 * Math.min(1, left / (BEAT.grid * BEAT.whole)), 0, Math.PI * 2); c.stroke();
+      c.globalAlpha = 1;
+      const k = clampN(1 - left / BEAT.late, 0, 1) * BEAT.seg, x = b.x + ux * k, y = b.y + uy * k;
+      rect(c, x - 3, y - 3, 6, 6, col); rect(c, x - 1, y - 1, 2, 2, '#fff');
+      continue;
+    }
     const hot = projNear(b); // 快打到了：現在按 B 是精準
     if (hot) { c.strokeStyle = 'rgba(120,230,255,0.9)'; c.lineWidth = 1; c.strokeRect(b.x - 4.5, b.y - 4.5, 9, 9); }
     rect(c, b.x - 2, b.y - 2, 4, 4, hot ? '#78e6ff' : (b.push ?? 0) < 0 ? '#5ad8e0' : '#9cff8a'); rect(c, b.x - 1, b.y - 1, 2, 2, '#fff');
