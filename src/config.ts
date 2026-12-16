@@ -111,6 +111,7 @@ export const GORE = {
 } as const;
 export const EDEF: Record<EType, {
   hp: number; spd: number; r: number; wind: number; rec: number; reach: number; wid: number;
+  body?: number; // 身體半徑（被打、互相推擠、撞人撞棺）。沒寫就等於 r；r 只管撞牆和走路，維持 8 以下才擠得過一格寬的通道
   /** 瞄準聖棺時扣幾盞燭火。沒寫就用 COFFIN_DMG.aimed */
   cdmg?: number;
   dmg: number; thP: number; thC: number; col: string; minDepth: number; weight: number; armor: boolean;
@@ -140,7 +141,7 @@ export const EDEF: Record<EType, {
   grunt: { hp: 5, spd: 24, r: 6, wind: 0.95, rec: 1.0, reach: 24, wid: 16, dmg: 1, thP: 10, thC: 0, col: '#c0504a', minDepth: 1, weight: 3, armor: false, fly: false, near: 0, far: 0, shot: 0, cost: 2, tags: ['melee', 'light'], needs: [], avoid: [], likes: { tight: 1.5 } },
   // 偏好聖棺的重型
   // 褻瀆者：專打聖棺。對聖棺的仇恨很高（30），要打掉牠大半條命才會轉頭，所以一出現就得優先處理
-  defiler: { hp: 8, spd: 15, r: 8, wind: 1.4, rec: 1.45, reach: 26, wid: 20, dmg: 2, thP: 0, thC: 30, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true, fly: false, near: 0, far: 0, shot: 0, cost: 4, tags: ['melee', 'heavy'], needs: [], avoid: ['tight'], likes: { open: 1.5 } , cdmg: 2 },
+  defiler: { hp: 8, spd: 11, r: 8, body: 13, wind: 1.4, rec: 1.45, reach: 36, wid: 30, dmg: 2, thP: 0, thC: 30, col: '#8a4fa8', minDepth: 2, weight: 2, armor: true, fly: false, near: 0, far: 0, shot: 0, cost: 4, tags: ['melee', 'heavy'], needs: [], avoid: ['tight'], likes: { open: 1.5 } , cdmg: 2 },
   // 遠程，偏好玩家
   spitter: { hp: 4, spd: 19, r: 5, wind: 1.15, rec: 1.8, reach: 0, wid: 0, dmg: 1, thP: 8, thC: 3, col: '#4f9a6a', minDepth: 3, weight: 2, armor: false, fly: false, near: 36, far: 100, shot: 9, cost: 3, tags: ['ranged', 'light'], needs: [], avoid: [], likes: { vast: 1.5, pits: 1.5 } },
   // 蝙蝠：會飛越坑，射程短，要貼近才出手；血少
@@ -173,6 +174,8 @@ export const massOf = (t: EType) => EDEF[t].still ? Infinity : EDEF[t].mass ?? E
  *               但位移結束時如果疊在敵人身上，是被順順地推出來而不是瞬間彈開
  */
 export const BODY = { chargeMass: 4, playerPush: 110 };
+/** 身體半徑：被打、推擠、撞到人或聖棺時用的大小（撞牆和走路一律用 r） */
+export const bodyR = (t: EType) => EDEF[t].body ?? EDEF[t].r;
 export const atkKind = (t: EType): AtkKind => EDEF[t].atk ?? (EDEF[t].shot > 0 ? 'shot' : 'melee');
 
 /**

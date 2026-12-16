@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
 import { hasSprite, animOf, facingOf } from './sprites';
 import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from './gore';
 import { input, layout } from './input';
@@ -695,7 +695,7 @@ const B_KITS: Record<BKind, {
       const ux = DX[p.dir], uy = DY[p.dir];
       for (const e of G.enemies) {
         const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
-        if (d > c.counterReach + EDEF[e.t].r) continue;
+        if (d > c.counterReach + bodyR(e.t)) continue;
         if (d > 8 && (dx * ux + dy * uy) / d < 0.2) continue;
         killKind = GORE.counter; damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8); killKind = GORE.other;
       }
@@ -857,7 +857,7 @@ function applySwing(step: number) {
   for (const e of G.enemies) {
     const dx = e.x - p.x, dy = e.y - p.y;
     const d = Math.hypot(dx, dy) || 1;
-    if (d > sw.reach * G.mods.reach + EDEF[e.t].r) continue;
+    if (d > sw.reach * G.mods.reach + bodyR(e.t)) continue;
     if (sw.arc < 6 && d > 8 && Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) > sw.arc / 2) continue;
     const dmg = (step >= 3 ? Math.max(1, sw.dmg + G.mods.heavy) : sw.dmg) // 收尾、重擊、突刺
       + (beat.on && step >= 3 ? beat.bonus + (step === 4 ? BEAT.heavyAdd : 0) : 0)
@@ -1263,10 +1263,10 @@ function updateEnemies(dt: number) {
       const nx = e.x + ux * v, ny = e.y + uy * v;
       const dmg = d.dmg + Math.floor(room.row / 5);
       let stop = false;
-      if (inCoffin(nx, ny, d.r, cx, cy)) { hurtCoffin(coffinDmg(e.t, e.aim === 'c')); stop = true; }
+      if (inCoffin(nx, ny, bodyR(e.t), cx, cy)) { hurtCoffin(coffinDmg(e.t, e.aim === 'c')); stop = true; }
       else if (blocked(room, nx, ny, d.r - 1, d.fly)) { breakIn(nx - d.r - 2, ny - d.r - 2, nx + d.r + 2, ny + d.r + 2, () => true); stop = true; }
       else { e.x = nx; e.y = ny; }
-      if (!e.hit && Math.hypot(p.x - e.x, p.y - e.y) < d.r + PLAYER.radius + 1) { e.hit = true; hurtPlayer(dmg, e.x - ux * 8, e.y - uy * 8, d.push ?? 0); }
+      if (!e.hit && Math.hypot(p.x - e.x, p.y - e.y) < bodyR(e.t) + PLAYER.radius + 1) { e.hit = true; hurtPlayer(dmg, e.x - ux * 8, e.y - uy * 8, d.push ?? 0); }
       e.tm -= dt;
       if (stop || e.tm <= 0) { e.st = 'recover'; e.tm = d.rec; if (stop) { G.shake = Math.max(G.shake, 0.1); addFx('spark', nx, ny, 0.2, 8, '#fff'); } }
     } else if (e.st === 'recover') {
@@ -1315,7 +1315,7 @@ function updateEnemies(dt: number) {
     const hold = p.st === 'guard';
     for (const e of live) {
       if (e.st === 'wait' || e.st === 'hold' || e.st === 'spawn' || e.st === 'enter' || EDEF[e.t].fly) continue;
-      const min = EDEF[e.t].r + PLAYER.radius;
+      const min = bodyR(e.t) + PLAYER.radius;
       let dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy);
       if (d >= min) continue;
       if (d < 0.01) { dx = DX[(e.dir + 4) % 8]; dy = DY[(e.dir + 4) % 8]; d = Math.hypot(dx, dy); }
@@ -1332,7 +1332,7 @@ function updateEnemies(dt: number) {
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
       if (b.st === 'wait' || b.st === 'hold') continue;
-      const min = EDEF[a.t].r + EDEF[b.t].r;
+      const min = bodyR(a.t) + bodyR(b.t);
       const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
       if (d < min && d > 0.01) {
         // 依重量分配：輕的被推開比較多。固定不動的（無限重）完全不動，由另一隻全部讓開
