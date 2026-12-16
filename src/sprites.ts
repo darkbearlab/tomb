@@ -3,29 +3,32 @@ import type { Enemy } from './game';
 type Ctx = CanvasRenderingContext2D;
 
 export const CELL = 32, FOOT = 30;
+/** 體格比較大的敵人用比較大的格子（腳底一樣在倒數第 2 列） */
+const SIZE: Record<string, number> = { defiler: 40 };
 const R2 = { walk: 0, attack: 1 };
-const ROWS: Record<string, Record<string, number>> = Object.fromEntries(['grunt', 'spitter', 'bat', 'bomber'].map(t => [t, R2]));
+const ROWS: Record<string, Record<string, number>> = Object.fromEntries(['grunt', 'defiler', 'spitter', 'bat', 'bomber'].map(t => [t, R2]));
 const off = new URLSearchParams(location.search).has('blocks');
 
 /** 一格拆好的資料：死亡特效要每顆像素，影子要腳邊收窄的黑色剪影 */
 export interface Px { x: number; y: number; r: number; g: number; b: number } // 相對腳底中心、朝右
-export interface Frame { px: Px[]; img: HTMLCanvasElement; white: HTMLCanvasElement; black: HTMLCanvasElement; taper: HTMLCanvasElement; top: number }
+export interface Frame { px: Px[]; img: HTMLCanvasElement; white: HTMLCanvasElement; black: HTMLCanvasElement; taper: HTMLCanvasElement; top: number; cell: number; foot: number }
 
-interface Sheet { img: HTMLImageElement; white: HTMLCanvasElement | null; ok: boolean; frames: Frame[][] }
+interface Sheet { img: HTMLImageElement; white: HTMLCanvasElement | null; ok: boolean; frames: Frame[][]; cell: number; foot: number }
 const sheets: Record<string, Sheet> = {};
-const mk = () => { const k = document.createElement('canvas'); k.width = k.height = CELL; return k; };
+const mk = (n: number) => { const k = document.createElement('canvas'); k.width = k.height = n; return k; };
 const tint = (src: CanvasImageSource, col: string, w = CELL, h = CELL) => {
   const k = document.createElement('canvas'); k.width = w; k.height = h;
   const x = k.getContext('2d')!; x.drawImage(src, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, w, h); return k;
 };
 if (!off) for (const t of Object.keys(ROWS)) {
-  const s: Sheet = { img: new Image(), white: null, ok: false, frames: [] };
+  const CELL = SIZE[t] ?? 32, FOOT = CELL - 2;
+  const s: Sheet = { img: new Image(), white: null, ok: false, frames: [], cell: CELL, foot: FOOT };
   s.img.onload = () => {
     s.white = tint(s.img, '#fff', s.img.width, s.img.height); // 受擊閃白用
     for (let r = 0; r < s.img.height / CELL; r++) {
       s.frames.push([]);
       for (let f = 0; f < s.img.width / CELL; f++) {
-        const img = mk(), x = img.getContext('2d')!;
+        const img = mk(CELL), x = img.getContext('2d')!;
         x.drawImage(s.img, f * CELL, r * CELL, CELL, CELL, 0, 0, CELL, CELL);
         const d = x.getImageData(0, 0, CELL, CELL).data, px: Px[] = [];
         let top = CELL;
@@ -34,9 +37,9 @@ if (!off) for (const t of Object.keys(ROWS)) {
           px.push({ x: i % CELL - CELL / 2, y: py - FOOT, r: d[i * 4], g: d[i * 4 + 1], b: d[i * 4 + 2] });
         }
         // 影子用：腳邊只剩一半寬，往上 12 px 內漸漸恢復
-        const black = tint(img, '#08060e'), taper = mk(), tx = taper.getContext('2d')!;
+        const black = tint(img, '#08060e', CELL, CELL), taper = mk(CELL), tx = taper.getContext('2d')!;
         for (let y = 0; y < CELL; y++) { const w = 0.5 + 0.5 * Math.min(1, Math.max(0, FOOT - y) / 12); tx.drawImage(black, 0, y, CELL, 1, CELL / 2 * (1 - w), y, CELL * w, 1); }
-        s.frames[r].push({ px, img, white: tint(img, '#fff'), black, taper, top: top - FOOT });
+        s.frames[r].push({ px, img, white: tint(img, '#fff', CELL, CELL), black, taper, top: top - FOOT, cell: CELL, foot: FOOT });
       }
     }
     s.ok = true;
@@ -70,8 +73,8 @@ function tintOf(t: string, s: Sheet, col: string) {
 }
 export function drawSprite(c: Ctx, t: string, row: string, frame: number, x: number, y: number, right: boolean, flash = false, tint?: string) {
   const s = sheets[t]; if (!s?.ok) return;
-  const src = flash ? s.white! : tint ? tintOf(t, s, tint) : s.img, sy = ROWS[t][row] * CELL;
-  c.save(); c.translate(Math.round(x), Math.round(y) - FOOT);
+  const CELL = s.cell, src = flash ? s.white! : tint ? tintOf(t, s, tint) : s.img, sy = ROWS[t][row] * CELL;
+  c.save(); c.translate(Math.round(x), Math.round(y) - s.foot);
   if (!right) c.scale(-1, 1);
   c.drawImage(src, frame * CELL, sy, CELL, CELL, -CELL / 2, 0, CELL, CELL);
   c.restore();

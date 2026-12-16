@@ -1,7 +1,7 @@
 // 敵人的死法（特效試作頁 fxlab 定案的三種）：噴濺、腰斬、垮掉。
 // 物理在遊戲更新裡跑（跟著慢動作），停下來的血、碎塊、屍體蓋進每間房自己的「血跡層」，一直留著。
 // 撞到牆會停住，落在坑上就掉下去不見；聖棺擋不住，直接穿過去
-import { frameOf, Frame, CELL, FOOT } from './sprites';
+import { frameOf, Frame } from './sprites';
 type Ctx = CanvasRenderingContext2D;
 
 export type DeathKind = 'burst' | 'gore' | 'slump';
@@ -172,6 +172,7 @@ function rowsOf(C: Corpse, hy: number, ry: number, row: number, start: number, d
 
 function drawCorpse(c: Ctx, C: Corpse, final: boolean) {
   const t = final ? 99 : C.t, f = C.f;
+  const CELL = f.cell, FOOT = f.foot;
   const flash = !final && ((C.k === 'burst' && t < 0.07) || (C.k === 'gore' && t < 0.06) || (C.k === 'slump' && t < 0.05));
   if (flash) { c.save(); c.translate(Math.round(C.x), Math.round(C.y) - FOOT); if (!C.right) c.scale(-1, 1); c.drawImage(f.white, -CELL / 2, 0); c.restore(); return; }
   c.globalAlpha = 1;

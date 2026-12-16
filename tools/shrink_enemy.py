@@ -1,11 +1,12 @@
 # 把 PoseCard「一般」規格（正比、大格子）的 strip_E.png 縮成遊戲大小：32×32 一格、外加 1 像素深色外框、飽和度調高
 # 輸出 <job>/small/strip_E.png，再交給 tools/pack_enemy.py 打包
-# 用法：python tools/shrink_enemy.py <PoseCard job 資料夾> [縮放比例，預設 27/86：原圖約 86 px 高的人縮成 27 px]
+# 用法：python tools/shrink_enemy.py <PoseCard job 資料夾> [縮放比例，預設 27/86：原圖約 86 px 高的人縮成 27 px] [格子大小，預設 32；體格大的敵人用大格子]
 import sys, pathlib
 from PIL import Image, ImageEnhance, ImageFilter
 
 CELL, SAT, ALPHA, COLORS, OUTLINE = 32, 1.35, 70, 12, (24, 16, 18, 255)
 job = pathlib.Path(sys.argv[1]); k = eval(sys.argv[2]) if len(sys.argv) > 2 else 27 / 86
+if len(sys.argv) > 3: CELL = int(sys.argv[3])
 s = Image.open(job / 'strip_E.png').convert('RGBA'); C = s.height; n = s.width // C
 w = round(C * k)
 out = Image.new('RGBA', (n * CELL, CELL))

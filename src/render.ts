@@ -1,7 +1,7 @@
 import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
 import { STORY, ENDING, TUT_HINTS } from './story';
 import { tilesReady, drawGround, wallRows, drawDoor, spr, type WallRow } from './tiles';
-import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, FOOT, CELL } from './sprites';
+import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf } from './sprites';
 import { drawDecals, drawDeaths } from './gore';
 import type { Enemy } from './game';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
@@ -84,7 +84,7 @@ function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
   const k = Math.min(1.2, 0.35 + d / 70) * L * 0.8, ux = Math.cos(a), uy = Math.sin(a), sx = facingOf(e) ? 1 : -1;
   c.save(); c.globalAlpha = 0.45;
   c.translate(x, y); c.transform(-uy * sx, ux * sx, -ux * k, -uy * k, 0, 0);
-  c.drawImage(fr.taper, -CELL / 2, -FOOT);
+  c.drawImage(fr.taper, -fr.cell / 2, -fr.foot);
   c.restore();
   c.save(); c.globalAlpha = 0.3; c.fillStyle = '#08060e'; c.beginPath(); c.ellipse(x, y, 5, 1.6, 0, 0, Math.PI * 2); c.fill(); c.restore(); // 腳下接地的一小團
 }
@@ -582,7 +582,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     const T = c.getTransform();
     if (kd !== 'summon' && (locked ? e.aim === 'c' : e.thP < e.thC)) late.push(() => {
       c.save(); c.setTransform(T);
-      const hx = Math.round(e.x), hy = Math.round(art ? e.y + d.r - 27 : e.y - d.r - (d.fly ? 5 : 3)); // sprite 比色塊高，記號放在頭上
+      const hx = Math.round(e.x), hy = Math.round(art ? e.y + d.r + (frameOf(e.t, 'walk', 0)?.top ?? -26) - 1 : e.y - d.r - (d.fly ? 5 : 3)); // sprite 比色塊高，記號放在頭頂上
       // 預告中快閃，提醒這一下要來了
       const on = !locked || Math.floor(performance.now() / 90) % 2 === 0;
       rect(c, hx - 2, hy - 9, 4, 9, '#1c1a24');                       // 深色底，在亮的地板上也看得到
