@@ -1,6 +1,7 @@
 import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
 import { STORY, ENDING, TUT_HINTS } from './story';
 import { tilesReady, drawGround, drawWalls, drawDoor, spr } from './tiles';
+import { hasSprite, drawSprite, faceRight } from './sprites';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -507,7 +508,17 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     }
     pushSink(c, e.x, e.y + d.r, d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
     const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : e.hop ? BEAT.hopCol : d.col;
-    if (d.fly) {
+    const art = hasSprite(e.t);
+    if (art) {
+      // 動作：走路循環；預告先站好、後段舉刀；打下去後停在揮出那格，再收回（1-4-3-4-1）
+      let row = 'attack', f = 0;
+      if (e.st === 'windup') f = 1 - e.tm / (e.wd ?? d.wind) < 0.4 ? 0 : 3;
+      else if (e.st === 'recover') { const el = d.rec - e.tm; f = el < 0.36 ? 2 : el < 0.48 ? 3 : 0; }
+      else if (e.st !== 'stun') { row = 'walk'; f = Math.floor(performance.now() / 150) % 4; }
+      if (e.st === 'stun') c.globalAlpha = 0.7;
+      drawSprite(c, e.t, row, f, e.x, e.y + d.r, faceRight(e, DX8[e.dir]), e.flash > 0);
+      c.globalAlpha = 1;
+    } else if (d.fly) {
       // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子
       const flap = Math.floor(performance.now() / 110) % 2 ? 2 : -1;
       rect(c, e.x - 4, e.y + 7, 8, 2, 'rgba(0,0,0,0.35)');
@@ -516,7 +527,8 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     } else rect(c, e.x - d.r, e.y - d.r, d.r * 2, d.r * 2, ecol);
     // 色塊上的小記號，分辨是哪一種基底（之後換成 sprite）
     const mk = '#1c1a24', ux = DX8[e.dir], uy = DY8[e.dir], kd = atkKind(e.t);
-    if (d.still && kd === 'shot') { rect(c, e.x - d.r - 1, e.y + d.r - 2, d.r * 2 + 2, 3, mk); rect(c, e.x + ux * 5 - 1.5, e.y + uy * 5 - 1.5, 3, 3, mk); rect(c, e.x + ux * 9 - 1.5, e.y + uy * 9 - 1.5, 3, 3, ecol); } // 砲台：底座＋砲管
+    if (art) { /* sprite 自己看得出是哪一種 */ }
+    else if (d.still && kd === 'shot') { rect(c, e.x - d.r - 1, e.y + d.r - 2, d.r * 2 + 2, 3, mk); rect(c, e.x + ux * 5 - 1.5, e.y + uy * 5 - 1.5, 3, 3, mk); rect(c, e.x + ux * 9 - 1.5, e.y + uy * 9 - 1.5, 3, 3, ecol); } // 砲台：底座＋砲管
     else if (kd === 'summon') { rect(c, e.x - 4, e.y - 4, 8, 8, mk); rect(c, e.x - 1, e.y - 1, 2, 2, ecol); } // 巢穴：中間一個洞
     else if (kd === 'lob') disc(c, e.x, e.y, 2.5, d.lob!.pool > 0 ? '#d8ff7a' : mk); // 投擲：身上一顆彈
     else if (kd === 'charge') { rect(c, e.x + ux * d.r - 1 + uy * 3, e.y + uy * d.r - 1 + ux * 3, 3, 3, '#fff'); rect(c, e.x + ux * d.r - 1 - uy * 3, e.y + uy * d.r - 1 - ux * 3, 3, 3, '#fff'); } // 衝撞：前面兩支角
@@ -528,7 +540,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     // 出手後目標就鎖定了，所以預告和衝撞中看 aim；還在走的時候看仇恨
     const locked = e.st === 'windup' || e.st === 'charge';
     if (kd !== 'summon' && (locked ? e.aim === 'c' : e.thP < e.thC)) {
-      const hx = Math.round(e.x), hy = Math.round(e.y - d.r - (d.fly ? 5 : 3));
+      const hx = Math.round(e.x), hy = Math.round(art ? e.y + d.r - 27 : e.y - d.r - (d.fly ? 5 : 3)); // sprite 比色塊高，記號放在頭上
       // 預告中快閃，提醒這一下要來了
       const on = !locked || Math.floor(performance.now() / 90) % 2 === 0;
       rect(c, hx - 2, hy - 9, 4, 9, '#1c1a24');                       // 深色底，在亮的地板上也看得到
