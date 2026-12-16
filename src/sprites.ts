@@ -58,6 +58,8 @@ const PLAN4: Plan = { wind: [[0, 0], [0.4, 3]], rec: [[0, 2], [0.36, 3], [0.48, 
 const PLANS: Record<string, Plan> = {
   // 褻瀆者五格：站好 → 往後扛 → 高舉（等到出手）→ 砸地（停住）→ 拉回來 → 站好
   defiler: { wind: [[0, 0], [0.3, 1], [0.65, 2]], rec: [[0, 3], [0.45, 4], [0.95, 0]] },
+  // 吐酸者五格（嘔吐）：站好 → 往後仰吸氣 → 開始乾嘔 → 彎腰往前吐（停住）→ 直起身 → 站好
+  spitter: { wind: [[0, 0], [0.35, 1], [0.7, 2]], rec: [[0, 3], [0.5, 4], [1.1, 0]] },
 };
 const at = (steps: [number, number][], v: number) => { let f = steps[0][1]; for (const [k, n] of steps) if (v >= k) f = n; return f; };
 export function animOf(e: Enemy, d: { wind: number; rec: number }): [string, number] {
