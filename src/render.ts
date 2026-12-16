@@ -271,10 +271,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.globalAlpha = 1;
 
   if (beat.on) {
-    // 一圈往聖棺收，碰到光環的邊就是落拍
+    // 一圈從聖棺往外擴，碰到光環的邊就是落拍
     const u = beatPhase();
     c.globalAlpha = 0.1 + 0.4 * u; c.lineWidth = 1;
-    c.beginPath(); c.arc(kx, ky, auraR() + 16 * (1 - u), 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.arc(kx, ky, 12 + (auraR() - 12) * u, 0, Math.PI * 2); c.stroke();
     c.globalAlpha = 1;
   }
 
