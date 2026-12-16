@@ -1,11 +1,12 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, type SizeK, type RTag, COFFIN_DMG, coffinDmg } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat, tagRoom, carryRoutes, defaultDest, nextDest } from './map';
+import { STORY } from './story';
 import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
@@ -16,7 +17,7 @@ import {
 } from './relics';
 import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL } from './beat';
 
-export type Screen = 'title' | 'beat' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive';
+export type Screen = 'title' | 'beat' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive' | 'story' | 'tutend';
 export type Phase = 'intro' | 'combat' | 'prep';
 type PState = 'idle' | 'swing' | 'dash' | 'charge' | 'guard' | 'ghost' | 'stagger';
 type EState = 'hold' | 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun' | 'charge';
@@ -86,6 +87,8 @@ export const G = {
   stat: newStat(),   // 這間房這一場戰鬥的數據
   clearT: 0,         // 打完後倒數幾秒跳出結算畫面
   lavaT: 0,          // 站在岩漿上：距離下一次受傷還有幾秒（不在岩漿上時是 -1）
+  tut: null as null | { step: number; a: number; b: number; wait: number }, // 教學房的進度（見 tutTick）
+  story: 0,          // 開場故事翻到第幾頁
   mode: 'normal',    // 遊戲模式：決定敗北、打完一間房時走哪一套流程（見 MODES）
   prepAt: -9, // 進入整備階段的時間；剛打完的瞬間不接受互動，避免連打 A 誤觸
   mapPick: null as null | { to: number; path: Dir4[] }, // 出門確認：要去的房間，和依序經過的門
@@ -249,6 +252,7 @@ function placePlayer(via?: Dir4) {
 
 export function startNew() {
   if (beat.on) beatReset();
+  G.mode = 'normal'; G.tut = null;
   G.run = newRun(beat.on ? BEAT.depth : DEPTH, beat.on ? BEAT.breadth : BREADTH, SAINTS[G.pick.saint].id, COFFINS[G.pick.coffin].id);
   G.now = 0;
   recalc();
@@ -260,8 +264,10 @@ export function startNew() {
 
 /** 主選單的項目 */
 export const titleItems = () => [
-  ...(G.hasSave ? [{ id: 'resume', label: '繼續上次的進度' }, { id: 'new', label: '重新開始' }] : [{ id: 'new', label: '開始' }]),
-  { id: 'beat', label: '節拍試作' },
+  { id: 'beat', label: '開始' },
+  { id: 'tut', label: '教學' },
+  // 封存的正式模式
+  ...(!CLASSIC ? [] : G.hasSave ? [{ id: 'resume', label: '舊版：繼續' }, { id: 'new', label: '舊版：重新開始' }] : [{ id: 'new', label: '舊版（無節拍）' }]),
 ];
 export const titleGeom = () => ({ y0: Math.round(view.H * 0.3) + 48, h: 20 });
 
@@ -271,6 +277,30 @@ function setBeat(on: boolean) {
   beat.on = on; beatReset();
   setSaveDisabled(on || TEST.on);
   G.hasSave = loadRun() !== null;
+}
+
+/** 教學房：和正式進度無關的一間房，一步一步教拍子、B、點燈和抬棺（見 tutTick） */
+function startTutorial() {
+  beatReset();
+  G.mode = 'tut'; G.tut = { step: 0, a: 0, b: 0, wait: 0 };
+  G.run = newRun(2, 1, SAINTS[G.pick.saint].id, COFFINS[0].id);
+  G.run.candles = cur().lamps.length;
+  G.now = 0;
+  recalc();
+  resetRoomState();
+  placePlayer();
+  G.screen = 'play';
+  startCombat();
+}
+/** 教學的進度：做到了才進下一步。第 5 步在抬棺出門時結束（見 g.trans） */
+function tutTick() {
+  const t = G.tut!, room = cur(), was = t.step;
+  if (t.step === 0 && G.phase === 'combat') t.step = 1;
+  if (t.step === 1 && t.a >= TUT.a) t.step = 2;
+  if (t.step === 2 && t.b >= TUT.b) t.step = 3;
+  if (t.step === 3 && G.phase === 'prep') t.step = room.lamps.length && !room.lit ? 4 : 5;
+  if (t.step === 4 && room.lit) t.step = 5;
+  if (t.step !== was && was > 0) sfx.pickup();
 }
 
 /** 試玩模式：用編輯器交過來的模板當第一間房，直接開打。回傳有沒有成功 */
@@ -333,7 +363,10 @@ function enterRoom(to: number, via: Dir4) {
  */
 export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
   const out: EType[] = [];
-  let left = budget;
+  // 越高階的聖人，殘黨越多、強敵越早出現
+  const rk = RANK[coffin().rank] ?? RANK[0];
+  let left = budget * rk.budget;
+  depth += rk.early;
   while (out.length < WAVE.cap) {
     const opts: [EType, number][] = [];
     let total = 0;
@@ -358,6 +391,12 @@ export function pickWave(budget: number, depth: number, tags: RTag[]): EType[] {
 function startCombat() {
   beat.pressT = 1e9; // 整備時就按著的 A 不算蓄力
   G.stat = newStat(); G.clearT = 0;
+  if (G.tut) {
+    // 教學：一次一隻雜兵，開打前先看幾拍心跳
+    G.waves = [{ dist: 0, groups: [{ door: null, types: ['grunt'] }] }]; G.waveIdx = -1;
+    G.phase = 'intro'; G.introT = TUT.intro;
+    return;
+  }
   const run = G.run!;
   const room = cur();
   const depth = room.row + 1;
@@ -405,7 +444,7 @@ function mkEnemy(t: EType, x: number, y: number, st: EState, tm: number, tx = x,
   const depth = cur().row + 1;
   return {
     t, x, y, st, tm, tx, ty, dir: 2, kx: 0, ky: 0, flash: 0, cd: 0, md: -1, bt: 0, id: ++G.eid, own: 0,
-    hp: Math.round(d.hp * (1 + 0.12 * (depth - 1))),
+    hp: Math.round(d.hp * (1 + 0.12 * (depth - 1)) * (RANK[coffin().rank]?.hp ?? 1)),
     thP: d.thP, thC: d.thC,
     hop: beat.on && t === 'spitter' && Math.random() < BEAT.hopShare,
   };
@@ -492,6 +531,14 @@ const MODES: Record<string, ModeHooks> = {
       G.screen = 'dying'; G.endT = 0;
       G.shake = 0; G.hitstop = 0; G.flash = 0; G.bullet = 0;
       sfx.over();
+    },
+  },
+  tut: {
+    roomClear() { banner('淨空'); },
+    // 教學不會輸：補滿再來
+    defeat() {
+      G.finish = null; G.run!.hp = PLAYER_HP; G.run!.coffin = coffinMax();
+      G.p.st = 'idle'; G.p.inv = 1.5; banner('再試一次', 1.5);
     },
   },
 };
@@ -829,7 +876,7 @@ function beatSwing() {
 }
 /** 出這一招，並累計踩準的次數；收尾的招式（3、4、5）把次數換成額外傷害 */
 function beatMove(step: number, good: boolean, at: number) {
-  if (good) { beat.count++; sfx.onBeat(); }
+  if (good) { beat.count++; sfx.onBeat(); if (G.tut?.step === 1) G.tut.a++; }
   beginSwing(step); // 會先把上一招打完，所以加成要在這之後才換成新的
   beat.prev = at; beat.kept = false;
   // 下一招最早的時間照世界的格子算，不是照這次按下的時間，所以按得再快也快不過譜面
@@ -881,6 +928,7 @@ function updatePlayer(dt: number) {
     if (beat.on) {
       // 踩拍（或精準）的 B 佔掉譜上的一格，連段不斷；亂按就從頭來
       const good = beatJudge(false, bAt);
+      if ((good || sharp) && G.tut?.step === 2) G.tut.b++;
       if ((good || sharp) && stepWas > 0 && stepWas < 3) { p.step = stepWas; beat.kept = true; if (good) beat.count++; }
       else { p.step = 0; beat.count = 0; }
     }
@@ -1372,7 +1420,10 @@ function updateFlow(dt: number) {
     G.introT -= dt;
     if (G.introT <= 0) { G.phase = 'combat'; G.waveIdx = 0; G.warn = []; spawnWave(G.waves[0]); }
   } else if (G.phase === 'combat' && G.enemies.length === 0) {
-    if (G.waveIdx + 1 < G.waves.length) {
+    if (G.tut && G.tut.step < 3) {
+      // 教學：還沒學會就再派一隻
+      if ((G.tut.wait += dt) >= TUT.respawn) { G.tut.wait = 0; spawnWave(G.waves[0]); }
+    } else if (G.waveIdx + 1 < G.waves.length) {
       if (!G.gapOn) { G.gapOn = true; G.gap = WAVE.gap; setWarn(G.waves[G.waveIdx + 1]); banner('援軍接近', 1.2); }
       G.gap -= dt;
       if (G.gap <= 0) { G.gapOn = false; G.warn = []; G.waveIdx++; spawnWave(G.waves[G.waveIdx]); }
@@ -1630,7 +1681,7 @@ export function update(dt: number) {
   g.prevDir = input.dir;
   if (input.leftP) g.nav = 4; else if (input.rightP) g.nav = 0;
   g.sceneT += dt;
-  const go = (s: Screen) => { if (s === 'title') setBeat(false); g.screen = s; g.sceneT = 0; sfx.cue(); };
+  const go = (s: Screen) => { if (s === 'title') { setBeat(false); g.mode = 'normal'; g.tut = null; } g.screen = s; g.sceneT = 0; sfx.cue(); };
   const ok = g.sceneT > 0.35 && (input.aP || input.startP);
 
   if (g.screen === 'title') {
@@ -1643,7 +1694,9 @@ export function update(dt: number) {
     if (tap) g.titleSel = row;
     if (tap || input.aP || input.startP) {
       const id = items[g.titleSel].id;
-      if (id === 'resume') resume(); else { setBeat(id === 'beat'); go('saint'); }
+      if (id === 'resume') resume();
+      else if (id === 'tut') { setBeat(true); startTutorial(); }
+      else { setBeat(id === 'beat'); g.story = 0; go(id === 'beat' ? 'story' : 'saint'); }
     }
     return;
   }
@@ -1653,6 +1706,16 @@ export function update(dt: number) {
     beat.vis = 1;
     if (n >= 0) sfx.heart(n % BEAT.whole === 0, 1, 0);
     if (ok || (g.sceneT > 0.35 && input.tapP)) { sfx.door(); startNew(); } else if (input.bP) go('coffin');
+    return;
+  }
+  if (g.screen === 'story') {
+    // 開場故事：A 翻頁，B 略過
+    if (ok) { if (++g.story >= STORY.length) go('saint'); else { g.sceneT = 0; sfx.cue(); } }
+    else if (input.bP) go('saint');
+    return;
+  }
+  if (g.screen === 'tutend') {
+    if (g.sceneT > 0.8 && (input.aP || input.tapP || input.startP)) go('title');
     return;
   }
   if (g.screen === 'saint') {
@@ -1720,6 +1783,8 @@ export function update(dt: number) {
     return;
   }
 
+  if (g.tut && g.screen === 'play') tutTick();
+
   // 拍子一直走，打擊停頓也不停；開選單才會停。只有戰鬥中聽得到；打完放慢、變弱，剩燭火和影子微微起伏
   if (beat.on) {
     const fight = g.phase !== 'prep', n = beatTick(g.finish ? dt * 0.3 : fight ? dt : dt * BEAT.calmRate);
@@ -1742,7 +1807,11 @@ export function update(dt: number) {
       g.carry = { x: tr.bx + ox * off, y: tr.by + oy * off, horiz: ox !== 0 };
       g.p.x = g.carry.x + ox * 17; g.p.y = g.carry.y + oy * 17; g.p.dir = snap8(ox, oy);
       if (k > before && k <= CARRY.steps) sfx.step();
-      if (tr.t >= walk + CARRY.fade) { tr.done = true; g.carry = null; enterRoom(tr.to, tr.via); }
+      if (tr.t >= walk + CARRY.fade) {
+        tr.done = true; g.carry = null;
+        if (g.tut) { g.trans = null; g.screen = 'tutend'; g.sceneT = 0; sfx.miracle(); return; } // 教學到此結束
+        enterRoom(tr.to, tr.via);
+      }
     }
     if (tr.t >= walk + CARRY.fade * 2) g.trans = null;
     return;

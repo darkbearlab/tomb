@@ -241,3 +241,15 @@ export const FINISH = { win: 1.2, lose: 1.5, from: 0.1, to: 0.35 };
 export const DEATH = { hold: 1.1, fade: 0.9, black: 0.5 };
 
 export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };
+
+// 聖人的位階：越高階的聖人，佔據他聖墓的殘黨越強（聖人本身強度差不多，差在關卡）
+// budget：每波預算倍率；hp：敵人血量倍率；early：強敵提早幾層出現
+export const RANK = [
+  { name: '低階', foe: '散兵', budget: 1, hp: 1, early: 0 },
+  { name: '中階', foe: '部眾', budget: 1.2, hp: 1.15, early: 1 },
+  { name: '高階', foe: '親衛', budget: 1.4, hp: 1.3, early: 1 },
+];
+/** 封存的正式模式（沒有世界節拍）：網址加 ?classic 才會出現在主選單 */
+export const CLASSIC = q.has('classic');
+/** 教學房：開場看拍子幾秒、要踩準幾下 A、幾次 B、敵人倒下後隔多久再派一隻 */
+export const TUT = { intro: 4, a: 3, b: 2, respawn: 1.2 };

@@ -1,4 +1,5 @@
-import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES } from './config';
+import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
+import { STORY, ENDING, TUT_HINTS } from './story';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -105,7 +106,7 @@ function drawCharts(c: Ctx, x: number, y: number, gap: number, live: boolean) {
 function drawBeatHelp(c: Ctx) {
   const { W, safeT } = view;
   let y = safeT + 26;
-  text(c, '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
+  text(c, '跟著心跳出招', W / 2, y, 16, '#ffe9a8', 'center');
   y += 24;
   // 示範：下沉的聖徒，影子在腳下左右擺
   c.fillStyle = '#2a2833'; castShadow(c, W / 2, y + 22, 9, W / 2, y - 10, 11, 1);
@@ -148,6 +149,7 @@ export function render(c: Ctx) {
   if (G.screen === 'coffin') { drawCoffinPick(c); drawControls(c); return; }
   if (G.screen === 'beat') { drawBeatHelp(c); drawControls(c); return; }
   if (G.screen === 'revive' && G.run) { drawRevive(c); return; }
+  if (G.screen === 'story') { drawStory(c); drawControls(c); return; }
   if (G.screen === 'title' || !G.run) { drawTitle(c); drawControls(c); return; }
 
   const sh = G.shake > 0 ? 2 : 0;
@@ -185,6 +187,15 @@ export function render(c: Ctx) {
     text(c, G.banner.s, W / 2, y, 10, '#ffe9a8', 'center');
     c.globalAlpha = 1;
   }
+  if (G.tut && G.screen === 'play' && !G.trans) {
+    // 教學提示：熱區上緣，做到了才換下一句
+    const t = G.tut, ls = [...TUT_HINTS[t.step]];
+    if (t.step === 1) ls.push(`踩準拍子 ${t.a}/${TUT.a}`);
+    if (t.step === 2) ls.push(`踩準 ${t.b}/${TUT.b}`);
+    const y = vp.y + 6, h = ls.length * 12 + 6;
+    rect(c, 6, y, W - 12, h, 'rgba(0,0,0,0.68)');
+    ls.forEach((s, i) => text(c, s, W / 2, y + 9 + i * 12, 9, i ? '#cfc9ba' : '#ffe9a8', 'center'));
+  }
   if (G.phase === 'prep' && G.prompt && G.screen === 'play') {
     const y = vp.y + vp.h + 12; // 熱區下緣外側：次要資訊
     rect(c, 6, y - 9, W - 12, 18, 'rgba(0,0,0,0.6)');
@@ -219,6 +230,8 @@ export function render(c: Ctx) {
     const lit = G.run.rooms.filter(r => r.lit).length, opened = G.run.rooms.filter(r => r.opened).length;
     overlay(c, '抵達聖墓的最深處', [`深度 ${G.run.depth} 淨空`, `點亮 ${lit} / ${opened} 個房間`,
       `帶著 ${G.run.relics.length} 件聖物`, '', ...statLines(G.run.stats), '', 'A：開啟聖棺'], '#ffe9a8');
+  } else if (G.screen === 'tutend') {
+    overlay(c, '教學完成', ['每一間房都是這樣：', '打倒敵人 → 點亮房間 → 抬棺前往下一間', '', 'A：回到標題'], '#ffe9a8');
   } else if (G.screen === 'relics') { drawRelics(c); drawControls(c); }
 }
 
@@ -879,9 +892,23 @@ function pickFrame(c: Ctx, step: string, title: string, name: string, sub: strin
   return cy;
 }
 
+/** 開場故事：一頁幾行字，慢慢浮現 */
+function drawStory(c: Ctx) {
+  const { W, H } = view;
+  const page = STORY[Math.min(G.story, STORY.length - 1)], t = G.sceneT;
+  const y0 = Math.round(H * 0.38) - page.length * 9;
+  page.forEach((s, i) => {
+    c.globalAlpha = clampN((t - i * 0.35) / 0.6, 0, 1);
+    text(c, s, W / 2, y0 + i * 18, 11, '#e8dfc8', 'center');
+  });
+  c.globalAlpha = 1;
+  text(c, `${G.story + 1} / ${STORY.length}`, W / 2, Math.round(H * 0.62), 8, '#6f6a5e', 'center');
+  text(c, 'A：繼續　B：略過', W / 2, Math.round(H * 0.62) + 16, 10, '#fff', 'center');
+}
+
 function drawSaintPick(c: Ctx) {
   const d = SAINTS[G.pick.saint];
-  const cy = pickFrame(c, '1 / 2', '選擇聖人', d.name, d.type, d.lines, SAINTS.length);
+  const cy = pickFrame(c, '1 / 2', '選擇聖徒', d.name, d.type, d.lines, SAINTS.length);
   const x = view.W / 2, y = cy + 38, bob = Math.round(Math.sin(performance.now() / 300));
   rect(c, x - 9, y + 14, 18, 4, 'rgba(0,0,0,0.4)');
   rect(c, x - 8, y - 12 + bob, 16, 24, d.col);
@@ -891,7 +918,9 @@ function drawSaintPick(c: Ctx) {
 
 function drawCoffinPick(c: Ctx) {
   const d = COFFINS[G.pick.coffin];
-  const cy = pickFrame(c, '2 / 2', '選擇護送的聖棺', d.name, '破關時，棺中的聖人會復活', d.lines, COFFINS.length);
+  const rk = RANK[d.rank];
+  const sub = `${'★'.repeat(d.rank + 1)}${'☆'.repeat(RANK.length - 1 - d.rank)}　${rk.name}聖人，殘黨是${rk.foe}`;
+  const cy = pickFrame(c, '2 / 2', '選擇要送回聖墓的聖人', d.name, sub, d.lines, COFFINS.length);
   const x = view.W / 2, y = cy + 36;
   c.globalAlpha = 0.14; disc(c, x, y, 30, d.col); c.globalAlpha = 1;
   rect(c, x - 9, y + 12, 18, 4, d.col);
@@ -940,8 +969,7 @@ function drawRevive(c: Ctx) {
   if (t > 3.4) {
     c.globalAlpha = Math.min(1, (t - 3.4) / 0.6);
     text(c, `${d.saint}　復活了`, x, y + 60, 15, '#ffe9a8', 'center');
-    text(c, '這位聖人之後會成為可以操作的角色', x, y + 80, 9, '#cfc9ba', 'center');
-    text(c, '（尚未開放）', x, y + 93, 8, '#8f897a', 'center');
+    ENDING.forEach((s, i) => text(c, s, x, y + 80 + i * 13, 9, '#cfc9ba', 'center'));
     c.globalAlpha = 1;
   }
   if (t > 4.2 && Math.floor(performance.now() / 500) % 2 === 0) text(c, 'A：回到標題', x, y + 120, 11, '#fff', 'center');
