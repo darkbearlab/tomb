@@ -260,7 +260,7 @@ function placePlayer(via?: Dir4) {
 export function startNew() {
   if (beat.on) beatReset();
   G.mode = 'normal'; G.tut = null;
-  G.run = newRun(beat.on ? BEAT.depth : DEPTH, beat.on ? BEAT.breadth : BREADTH, SAINTS[G.pick.saint].id, COFFINS[G.pick.coffin].id);
+  G.run = newRun(DEPTH, BREADTH, SAINTS[G.pick.saint].id, COFFINS[G.pick.coffin].id);
   G.now = 0;
   recalc();
   resetRoomState();

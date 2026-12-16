@@ -17,7 +17,6 @@ export const BEAT = {
   lock: { 3: 2, 4: 3, 5: 3 } as Record<number, number>, // 這一招之後，下一次出招最早在幾格後
   adapt: 0.06,     // 延遲自動校正的快慢
   offMin: -0.02, offMax: 0.12,
-  depth: 4, breadth: 3, // 試作的地城大小
   dashCd: 0.3,     // 衝刺冷卻縮短，才能每一拍都按得到 B（衝刺 0.14＋冷卻 0.3 < 一拍）
   beam: 140,       // 拍上射擊最遠打多遠
   // 影子擺盪的幅度（倍率）：點亮的房間最小；沒點亮的房間隨褻瀆變大（到 swayDes 為止）
