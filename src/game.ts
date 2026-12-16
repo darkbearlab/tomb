@@ -1687,14 +1687,14 @@ export function update(dt: number) {
     return;
   }
 
-  // 拍子一直走，打擊停頓也不停；開選單才會停。只有戰鬥中聽得到、看得到，打完就淡掉
+  // 拍子一直走，打擊停頓也不停；開選單才會停。只有戰鬥中聽得到；打完放慢、變弱，剩燭火和影子微微起伏
   if (beat.on) {
-    const n = beatTick(dt), fight = g.phase !== 'prep';
+    const fight = g.phase !== 'prep', n = beatTick(fight ? dt : dt * BEAT.calmRate);
     if (n >= 0 && fight) {
       sfx.heart(n % BEAT.whole === 0, clamp(g.run!.coffin / coffinMax(), 0, 1), clamp(desecration(g.run!) / BEAT.dimDes, 0, 1));
       if (n % (BEAT.whole * 4) === 0) sfx.toll();
     }
-    beat.vis = clamp(beat.vis + (fight ? dt / 0.4 : -dt / 0.6), 0, 1);
+    beat.vis = fight ? Math.min(1, beat.vis + dt / 0.4) : Math.max(BEAT.calmVis, beat.vis - dt / 1.2);
   }
 
   if (g.trans) {

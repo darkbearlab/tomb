@@ -22,6 +22,8 @@ export const BEAT = {
   beam: 140,       // 拍上射擊最遠打多遠
   // 壓暗：點亮的房間只微微一晃；沒點亮的房間隨褻瀆加深（到 dimDes 為止）。下限讓拍子永遠看得見
   dimLit: 0.3, dimMin: 0.42, dimMax: 0.78, dimDes: 4,
+  // 戰鬥外：拍子放慢成幾倍速、表現剩多強。沒有聲音，只剩燭火和影子緩緩起伏
+  calmRate: 0.45, calmVis: 0.38,
   seg: 28,         // 跳段子彈一拍跳幾像素
 };
 
@@ -48,7 +50,7 @@ export const beat = {
   on: false,
   hop: false,     // 跳段子彈的版本（主選單另一個入口）
   t: 0,           // 世界的拍子走到幾秒
-  vis: 1,         // 拍子的表現有多強（0～1）：戰鬥中是 1，打完淡到 0
+  vis: 1,         // 拍子的表現有多強（0～1）：戰鬥中是 1，打完淡到 calmVis
   off: 0.03,      // 玩家的按鍵平均慢幾秒（觸控和螢幕的延遲），會自己慢慢校正
   tryT: -9,       // 上一次按 A（不管有沒有出招）
   pressT: -9,     // 這一次按 A 的時間
@@ -105,7 +107,11 @@ export const sink = (shift = 0) => {
   const u = beatPhase(shift);
   return beat.vis * (u < 0.5 ? (1 - u * 2) ** 2 : (u * 2 - 1) ** 1.6);
 };
-export const dip = () => beat.vis * Math.max(0, 1 - beatPhase() * 2) ** 1.5;
+export const dip = () => {
+  const u = beatPhase(), calm = Math.min(1, (1 - beat.vis) / (1 - BEAT.calmVis));
+  const sharp = Math.max(0, 1 - u * 2) ** 1.5, slow = 0.5 - 0.5 * Math.cos(u * Math.PI * 2); // 戰鬥外沒有猛然那一下，像呼吸
+  return beat.vis * (sharp * (1 - calm) + slow * calm);
+};
 /** 這一拍的亂數（-1～1）：決定火苗往哪邊歪、暗多少。時間一定準，只有樣子不一樣 */
 export const gust = () => { const v = Math.sin(Math.floor(beat.t / (BEAT.grid * BEAT.whole)) * 127.1 + 3.7) * 43758.5; return (v - Math.floor(v)) * 2 - 1; };
 

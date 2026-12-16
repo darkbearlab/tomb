@@ -244,7 +244,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   if (beat.on && beat.vis > 0) {
     const k = cpos();
     c.save(); c.beginPath(); c.rect(TILE, TILE, rw - TILE * 2, rh - TILE * 2); c.clip();
-    c.fillStyle = `rgba(8,6,14,${0.34 * beat.vis})`;
+    c.fillStyle = 'rgba(8,6,14,0.34)';
     room.grid.forEach((row, gy) => { for (let gx = 0; gx < row.length; gx++) if (row[gx] === T_WALL || row[gx] === T_BREAK)
       castShadow(c, (gx + 1.5) * TILE, (gy + 1.5) * TILE, 13, k.x, k.y, 15); });
     c.restore();
@@ -417,7 +417,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
 
   // 節拍試作：人和敵人的影子背向聖棺；聖棺自己的影子壓在棺底，火一暗就往外擴
   if (beat.on && beat.vis > 0) {
-    c.fillStyle = `rgba(8,6,14,${0.4 * beat.vis})`;
+    c.fillStyle = 'rgba(8,6,14,0.4)';
     castShadow(c, G.p.x, G.p.y + 5, 9, kx, ky, 11);
     for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn') castShadow(c, e.x, e.y + EDEF[e.t].r - 1, EDEF[e.t].r * 1.7, kx, ky, 11);
     const h = !!(G.carry && G.carry.horiz), w = 3 + 4 * dip(), sx = gust() * 3 * dip();
