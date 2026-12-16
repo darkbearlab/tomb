@@ -77,6 +77,7 @@ const swayAmt = () => !G.run ? 1 : cur().lit ? BEAT.swayLit : BEAT.swayMin + (BE
 /** sprite 的影子：把這一格的剪影（腳邊收窄）轉到背向聖棺的方向、壓扁貼在地上。角度和長度跟色塊的影子一樣會擺 */
 function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
   const d0 = EDEF[e.t], x = e.x, y = e.y + d0.r, d = Math.hypot(x - kx, y - ky);
+  if (d0.fly) { c.save(); c.globalAlpha = 0.35; c.fillStyle = '#08060e'; c.beginPath(); c.ellipse(x, y, 6, 2, 0, 0, Math.PI * 2); c.fill(); c.restore(); return; } // 飛的：影子離開身體，地上一團就好
   if (d < 6) return;
   const fr = frameOf(e.t, ...animOf(e, d0)); if (!fr) return;
   const a = Math.atan2(y - ky, x - kx) + sway() * 0.42 * amt, L = 1 + 0.9 * amt * (beat.vis * BEAT.swayFloor + (1 - BEAT.swayFloor) * stretch());
@@ -555,7 +556,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       // 動作：走路循環；預告先站好、後段舉刀；打下去後停在揮出那格，再收回（1-4-3-4-1）
       const [row, f] = animOf(e, d);
       if (e.st === 'stun') c.globalAlpha = 0.7;
-      drawSprite(c, e.t, row, f, e.x, e.y + d.r, faceRight(e, DX8[row === 'walk' && e.md >= 0 ? e.md : e.dir]), e.flash > 0);
+      drawSprite(c, e.t, row, f, e.x, e.y + d.r, faceRight(e, DX8[row === 'walk' && e.md >= 0 ? e.md : e.dir]), e.flash > 0, e.hop ? BEAT.hopCol : undefined); // 跳段子彈的變體染成黃綠色
       c.globalAlpha = 1;
     } else if (d.fly) {
       // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子

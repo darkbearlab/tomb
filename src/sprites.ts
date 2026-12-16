@@ -3,7 +3,8 @@ import type { Enemy } from './game';
 type Ctx = CanvasRenderingContext2D;
 
 export const CELL = 32, FOOT = 30;
-const ROWS: Record<string, Record<string, number>> = { grunt: { walk: 0, attack: 1 } };
+const R2 = { walk: 0, attack: 1 };
+const ROWS: Record<string, Record<string, number>> = { grunt: R2, spitter: R2, bomber: R2, bat: R2 };
 const off = new URLSearchParams(location.search).has('blocks');
 
 /** 一格拆好的資料：死亡特效要每顆像素，影子要腳邊收窄的黑色剪影 */
@@ -55,9 +56,21 @@ export function animOf(e: Enemy, d: { wind: number; rec: number }): [string, num
 }
 
 /** 畫一格：(x, y) 是腳底，right = 朝右 */
-export function drawSprite(c: Ctx, t: string, row: string, frame: number, x: number, y: number, right: boolean, flash = false) {
+/** 變體用的染色版（整張圖蓋一層半透明的顏色，外框也跟著變一點），第一次用到才做 */
+const tinted: Record<string, HTMLCanvasElement> = {};
+function tintOf(t: string, s: Sheet, col: string) {
+  const k = t + col;
+  if (!tinted[k]) {
+    const cv = document.createElement('canvas'); cv.width = s.img.width; cv.height = s.img.height;
+    const x = cv.getContext('2d')!; x.drawImage(s.img, 0, 0);
+    x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.55; x.fillStyle = col; x.fillRect(0, 0, cv.width, cv.height);
+    tinted[k] = cv;
+  }
+  return tinted[k];
+}
+export function drawSprite(c: Ctx, t: string, row: string, frame: number, x: number, y: number, right: boolean, flash = false, tint?: string) {
   const s = sheets[t]; if (!s?.ok) return;
-  const src = flash ? s.white! : s.img, sy = ROWS[t][row] * CELL;
+  const src = flash ? s.white! : tint ? tintOf(t, s, tint) : s.img, sy = ROWS[t][row] * CELL;
   c.save(); c.translate(Math.round(x), Math.round(y) - FOOT);
   if (!right) c.scale(-1, 1);
   c.drawImage(src, frame * CELL, sy, CELL, CELL, -CELL / 2, 0, CELL, CELL);
