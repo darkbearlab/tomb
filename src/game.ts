@@ -1,6 +1,8 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
+import { hasSprite, animOf, facingOf } from './sprites';
+import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from './gore';
 import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
@@ -10,7 +12,7 @@ import { STORY } from './story';
 import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
-  T_FLOOR, T_BREAK, T_LAVA, type Mover, applyTemplate, templateError, tileCenter, templateDoors } from './layout';
+  T_FLOOR, T_BREAK, T_LAVA, T_PIT, T_VOID, T_WALL, type Mover, applyTemplate, templateError, tileCenter, templateDoors } from './layout';
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
@@ -83,7 +85,7 @@ export const G = {
   overWhy: '', overWord: '', endT: 0,
   /** 最後一擊的慢動作。t 演了幾秒（真實時間）、s 慢動作裡過了幾秒；演完後留著，讓敗北畫面維持倒下的樣子 */
   finish: null as null | { k: 'win' | 'saint' | 'coffin'; t: number; s: number; why: string; done: boolean },
-  lastKill: { x: 0, y: 0, vx: 0, vy: 0, r: 6, col: '#fff' }, // 最後倒下的敵人，慢動作裡畫牠飛出去
+  lastKill: { x: 0, y: 0, vx: 0, vy: 0, r: 6, col: '#fff', spr: false }, // 最後倒下的敵人，慢動作裡畫牠飛出去
   stat: newStat(),   // 這間房這一場戰鬥的數據
   clearT: 0,         // 打完後倒數幾秒跳出結算畫面
   lavaT: 0,          // 站在岩漿上：距離下一次受傷還有幾秒（不在岩漿上時是 -1）
@@ -197,6 +199,7 @@ const addFx = (k: Fx['k'], x: number, y: number, life: number, r = 8, col = '#ff
 
 function resetRoomState() {
   G.enemies = []; G.projs = []; G.fx = []; G.warn = []; G.pools = [];
+  flushDeaths();
   G.bullet = 0; G.hitstop = 0; G.gapOn = false; G.prompt = ''; G.finish = null;
   const p = G.p;
   p.st = 'idle'; p.step = 0; p.buf = 0; p.inv = 0; p.dashCd = 0; p.holdT = 0; p.endAt = -9;
@@ -569,6 +572,7 @@ function finishTick(dt: number) {
   updateEnemies(s); updateProjs(s);
   for (const x of G.fx) x.t += s;
   G.fx = G.fx.filter(x => x.t < x.life);
+  tickDeaths(s, goreWorld);
   if (f.t < T) return;
   f.done = true;
   if (win) { G.finish = null; endCombat(); } else MODES[G.mode].defeat(f.why);
@@ -693,7 +697,7 @@ const B_KITS: Record<BKind, {
         const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
         if (d > c.counterReach + EDEF[e.t].r) continue;
         if (d > 8 && (dx * ux + dy * uy) / d < 0.2) continue;
-        damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8);
+        killKind = GORE.counter; damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8); killKind = GORE.other;
       }
       addFx('slash', p.x + ux * 18, p.y + uy * 18, 0.18, 22, '#fff3c4', p.dir);
       sfx.heavy();
@@ -783,6 +787,12 @@ function hurtCoffin(dmg: number) {
 }
 
 /** quiet = 光環的持續傷害：不擊退、不累積仇恨 */
+/** 死法：攻擊的人在呼叫 damageEnemy 前設定，打死就用這一種 */
+let killKind: DeathKind = GORE.other;
+/** 網址加 ?death=burst|gore|slump：全部用這一種死法（測試用） */
+const FORCE_DEATH = (new URLSearchParams(location.search).get('death') as DeathKind | null) || null;
+/** 死亡特效查地面：0 地板、1 擋住、2 掉下去 */
+const goreWorld: World = (x, y) => { const ch = tileAt(cur(), Math.floor(x / TILE), Math.floor(y / TILE)); return ch === T_WALL || ch === T_BREAK ? 1 : ch === T_PIT || ch === T_LAVA || ch === T_VOID ? 2 : 0; };
 function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, stun = 0.25, quiet = false) {
   if (e.st === 'hold' || e.st === 'wait' || e.st === 'spawn' || e.hp <= 0) return false;
   addStat('dmg', Math.min(dmg, e.hp)); // 超過剩餘血量的部分不算
@@ -796,7 +806,11 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
   addFx('spark', e.x, e.y, 0.15, 6, '#fff');
   if (e.hp <= 0) {
     sfx.kill(); addStat('kills', 1);
-    { const m = Math.hypot(kx, ky) || 1, v = Math.max(90, kb); G.lastKill = { x: e.x, y: e.y, vx: kx / m * v, vy: ky / m * v, r: EDEF[e.t].r, col: EDEF[e.t].col }; }
+    if (hasSprite(e.t)) { // 有 sprite 的敵人：照死法留下屍體和血
+      const d = EDEF[e.t], dir = Math.abs(kx) > 0.15 ? Math.sign(kx) : (Math.random() < 0.5 ? -1 : 1), { rw, rh } = dims();
+      spawnDeath(e.t, animOf(e, d), e.x, e.y + d.r, facingOf(e), dir, FORCE_DEATH ?? killKind, d.blood ?? GORE.blood, d.tissue ?? GORE.tissue, cur(), rw, rh, goreWorld);
+    }
+    { const m = Math.hypot(kx, ky) || 1, v = Math.max(90, kb); G.lastKill = { x: e.x, y: e.y, vx: kx / m * v, vy: ky / m * v, r: EDEF[e.t].r, col: EDEF[e.t].col, spr: hasSprite(e.t) }; }
     addFx('ring', e.x, e.y, 0.25, 12, EDEF[e.t].col);
     const { rw, rh } = dims();
     const r = Math.random();
@@ -815,7 +829,7 @@ function castMiracle() {
   p.st = 'idle'; p.step = 0; p.buf = 0;
   for (const e of G.enemies) {
     const d = Math.hypot(e.x - p.x, e.y - p.y) || 1;
-    damageEnemy(e, 3, (e.x - p.x) / d, (e.y - p.y) / d, 120, 1.5);
+    killKind = GORE.miracle; damageEnemy(e, 3, (e.x - p.x) / d, (e.y - p.y) / d, 120, 1.5); killKind = GORE.other;
     if (e.hp > 0 && e.st !== 'hold' && e.st !== 'wait' && e.st !== 'spawn') { e.st = 'stun'; e.tm = 1.5; }
   }
   G.projs = [];
@@ -848,7 +862,9 @@ function applySwing(step: number) {
     const dmg = (step >= 3 ? Math.max(1, sw.dmg + G.mods.heavy) : sw.dmg) // 收尾、重擊、突刺
       + (beat.on && step >= 3 ? beat.bonus + (step === 4 ? BEAT.heavyAdd : 0) : 0)
       + (empowered() ? BCFG.ghost.empDmg : 0);
+    killKind = step >= 3 ? GORE.finisher : GORE.swing; // 收尾、重擊、突刺打死的是腰斬，一般連打是噴濺
     if (damageEnemy(e, dmg, dx / d, dy / d, sw.kb)) hits++;
+    killKind = GORE.other;
   }
   // 可破壞物也會被揮到
   const reach = sw.reach * G.mods.reach;
@@ -1851,4 +1867,5 @@ export function update(dt: number) {
   updateFlow(dt);
   for (const f of g.fx) f.t += dt;
   g.fx = g.fx.filter(f => f.t < f.life);
+  tickDeaths(edt, goreWorld);
 }

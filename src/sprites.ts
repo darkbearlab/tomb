@@ -1,24 +1,58 @@
 // 角色美術：PoseCard 產的 32×32 朝右 sprite，往左時鏡像。`tools/pack_enemy.py` 打包，每列一個動作，腳底在第 30 列
+import type { Enemy } from './game';
 type Ctx = CanvasRenderingContext2D;
 
-const CELL = 32, FOOT = 30;
+export const CELL = 32, FOOT = 30;
 const ROWS: Record<string, Record<string, number>> = { grunt: { walk: 0, attack: 1 } };
 const off = new URLSearchParams(location.search).has('blocks');
 
-interface Sheet { img: HTMLImageElement; white: HTMLCanvasElement | null; ok: boolean }
+/** 一格拆好的資料：死亡特效要每顆像素，影子要腳邊收窄的黑色剪影 */
+export interface Px { x: number; y: number; r: number; g: number; b: number } // 相對腳底中心、朝右
+export interface Frame { px: Px[]; img: HTMLCanvasElement; white: HTMLCanvasElement; black: HTMLCanvasElement; taper: HTMLCanvasElement; top: number }
+
+interface Sheet { img: HTMLImageElement; white: HTMLCanvasElement | null; ok: boolean; frames: Frame[][] }
 const sheets: Record<string, Sheet> = {};
+const mk = () => { const k = document.createElement('canvas'); k.width = k.height = CELL; return k; };
+const tint = (src: CanvasImageSource, col: string, w = CELL, h = CELL) => {
+  const k = document.createElement('canvas'); k.width = w; k.height = h;
+  const x = k.getContext('2d')!; x.drawImage(src, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = col; x.fillRect(0, 0, w, h); return k;
+};
 if (!off) for (const t of Object.keys(ROWS)) {
-  const s: Sheet = { img: new Image(), white: null, ok: false };
+  const s: Sheet = { img: new Image(), white: null, ok: false, frames: [] };
   s.img.onload = () => {
-    // 受擊閃白用的白色剪影
-    const w = document.createElement('canvas'); w.width = s.img.width; w.height = s.img.height;
-    const x = w.getContext('2d')!; x.drawImage(s.img, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#fff'; x.fillRect(0, 0, w.width, w.height);
-    s.white = w; s.ok = true;
+    s.white = tint(s.img, '#fff', s.img.width, s.img.height); // 受擊閃白用
+    for (let r = 0; r < s.img.height / CELL; r++) {
+      s.frames.push([]);
+      for (let f = 0; f < s.img.width / CELL; f++) {
+        const img = mk(), x = img.getContext('2d')!;
+        x.drawImage(s.img, f * CELL, r * CELL, CELL, CELL, 0, 0, CELL, CELL);
+        const d = x.getImageData(0, 0, CELL, CELL).data, px: Px[] = [];
+        let top = CELL;
+        for (let i = 0; i < CELL * CELL; i++) if (d[i * 4 + 3] > 128) {
+          const py = Math.floor(i / CELL); top = Math.min(top, py);
+          px.push({ x: i % CELL - CELL / 2, y: py - FOOT, r: d[i * 4], g: d[i * 4 + 1], b: d[i * 4 + 2] });
+        }
+        // 影子用：腳邊只剩一半寬，往上 12 px 內漸漸恢復
+        const black = tint(img, '#08060e'), taper = mk(), tx = taper.getContext('2d')!;
+        for (let y = 0; y < CELL; y++) { const w = 0.5 + 0.5 * Math.min(1, Math.max(0, FOOT - y) / 12); tx.drawImage(black, 0, y, CELL, 1, CELL / 2 * (1 - w), y, CELL * w, 1); }
+        s.frames[r].push({ px, img, white: tint(img, '#fff'), black, taper, top: top - FOOT });
+      }
+    }
+    s.ok = true;
   };
   s.img.src = `enemies/${t}.png`;
   sheets[t] = s;
 }
 export const hasSprite = (t: string) => !!sheets[t]?.ok;
+export const frameOf = (t: string, row: string, f: number): Frame | null => sheets[t]?.ok ? sheets[t].frames[ROWS[t][row]]?.[f] ?? null : null;
+
+/** 現在該畫哪一格：走路循環；預告先站好、後段舉刀；打下去後停在揮出那格，再收回（1-4-3-4-1） */
+export function animOf(e: Enemy, d: { wind: number; rec: number }): [string, number] {
+  if (e.st === 'windup') return ['attack', 1 - e.tm / (e.wd ?? d.wind) < 0.4 ? 0 : 3];
+  if (e.st === 'recover') { const el = d.rec - e.tm; return ['attack', el < 0.36 ? 2 : el < 0.48 ? 3 : 0]; }
+  if (e.st === 'stun') return ['attack', 0];
+  return ['walk', Math.floor(performance.now() / 150) % 4];
+}
 
 /** 畫一格：(x, y) 是腳底，right = 朝右 */
 export function drawSprite(c: Ctx, t: string, row: string, frame: number, x: number, y: number, right: boolean, flash = false) {
@@ -37,3 +71,4 @@ export function faceRight(e: object, dx: number) {
   if (dx > 0.35) r = true; else if (dx < -0.35) r = false;
   facing.set(e, r); return r;
 }
+export const facingOf = (e: object) => facing.get(e) ?? true;

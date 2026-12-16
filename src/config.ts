@@ -104,6 +104,11 @@ export type ETag = 'melee' | 'ranged' | 'heavy' | 'light' | 'flyer' | 'aoe' | 'c
  * tight 小房間／vast 大房間／open 幾乎沒障礙／walled 牆柱多／cover 有可破壞的掩體／pits 有坑／lava 有岩漿
  */
 export type RTag = 'tight' | 'vast' | 'open' | 'walled' | 'cover' | 'pits' | 'lava';
+/** 死法（有 sprite 的敵人才有）：被哪一種攻擊打死就用哪一種。burst 噴濺、gore 腰斬、slump 垮掉（含蓄） */
+export const GORE = {
+  blood: '#8c1218', tissue: '#c49a52',
+  swing: 'burst', finisher: 'gore', counter: 'gore', miracle: 'slump', other: 'slump',
+} as const;
 export const EDEF: Record<EType, {
   hp: number; spd: number; r: number; wind: number; rec: number; reach: number; wid: number;
   /** 瞄準聖棺時扣幾盞燭火。沒寫就用 COFFIN_DMG.aimed */
@@ -123,6 +128,8 @@ export const EDEF: Record<EType, {
   atk?: AtkKind;     // 攻擊方式；不寫的話 shot > 0 就是射擊，否則近戰
   push?: number;     // 打中玩家時推開幾像素；負數＝拉過來（近戰、子彈、爆炸、衝撞都吃這個）
   still?: boolean;   // 固定不動：不走路、不會被擊退、只會傳送進場
+  blood?: string;    // 血的顏色（沒寫用 GORE.blood）；只有有 sprite 的敵人會用到
+  tissue?: string;   // 混在血裡、偏黃的組織碎屑的顏色（沒寫用 GORE.tissue）
   lob?: { radius: number; pool: number; tick: number }; // 投擲：落點半徑、池子留幾秒（0＝單次爆炸）、池子每幾秒傷害一次
   charge?: { dist: number; spd: number };               // 衝撞：衝多遠、多快
   summon?: { type: EType; n: number; max: number };     // 召喚：生哪一種、一次幾隻、場上最多幾隻

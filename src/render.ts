@@ -1,7 +1,9 @@
 import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
 import { STORY, ENDING, TUT_HINTS } from './story';
 import { tilesReady, drawGround, drawWalls, drawDoor, spr } from './tiles';
-import { hasSprite, drawSprite, faceRight } from './sprites';
+import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, FOOT, CELL } from './sprites';
+import { drawDecals, drawDeaths } from './gore';
+import type { Enemy } from './game';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -72,6 +74,19 @@ const desK = () => G.run ? clampN(desecration(G.run) / BEAT.swayDes, 0, 1) : 0;
 /** 這間房的影子擺多大 */
 const swayAmt = () => !G.run ? 1 : cur().lit ? BEAT.swayLit : BEAT.swayMin + (BEAT.swayMax - BEAT.swayMin) * desK();
 /** 東西被棺上的燭光照出的影子：永遠背向聖棺，像鐘擺一樣左右擺，擺到盡頭時最長 */
+/** sprite 的影子：把這一格的剪影（腳邊收窄）轉到背向聖棺的方向、壓扁貼在地上。角度和長度跟色塊的影子一樣會擺 */
+function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
+  const d0 = EDEF[e.t], x = e.x, y = e.y + d0.r, d = Math.hypot(x - kx, y - ky);
+  if (d < 6) return;
+  const fr = frameOf(e.t, ...animOf(e, d0)); if (!fr) return;
+  const a = Math.atan2(y - ky, x - kx) + sway() * 0.42 * amt, L = 1 + 0.9 * amt * (beat.vis * BEAT.swayFloor + (1 - BEAT.swayFloor) * stretch());
+  const k = Math.min(1.2, 0.35 + d / 70) * L * 0.8, ux = Math.cos(a), uy = Math.sin(a), sx = facingOf(e) ? 1 : -1;
+  c.save(); c.globalAlpha = 0.45;
+  c.translate(x, y); c.transform(-uy * sx, ux * sx, -ux * k, -uy * k, 0, 0);
+  c.drawImage(fr.taper, -CELL / 2, -FOOT);
+  c.restore();
+  c.save(); c.globalAlpha = 0.3; c.fillStyle = '#08060e'; c.beginPath(); c.ellipse(x, y, 5, 1.6, 0, 0, Math.PI * 2); c.fill(); c.restore(); // 腳下接地的一小團
+}
 function castShadow(c: Ctx, x: number, y: number, w: number, kx: number, ky: number, len: number, amt: number) {
   const d = Math.hypot(x - kx, y - ky);
   if (d < 6) return;
@@ -269,6 +284,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   }
 
   if (art) {
+    drawDecals(c, room); // 血跡和屍體：在地板上、被牆蓋住
     drawWalls(c);
     // 焦地：慢慢明暗起伏的熱光
     c.globalAlpha = 0.14 + 0.1 * Math.sin(performance.now() / 420); c.fillStyle = '#ff5a1a';
@@ -465,7 +481,9 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     const amt = swayAmt();
     c.fillStyle = 'rgba(8,6,14,0.4)';
     castShadow(c, G.p.x, G.p.y + 5, 9, kx, ky, 11, amt);
-    for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn') castShadow(c, e.x, e.y + EDEF[e.t].r - 1, EDEF[e.t].r * 1.7, kx, ky, 11, amt);
+    for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn' && e.hp > 0) {
+      if (hasSprite(e.t)) spriteShadow(c, e, kx, ky, amt); else castShadow(c, e.x, e.y + EDEF[e.t].r - 1, EDEF[e.t].r * 1.7, kx, ky, 11, amt);
+    }
     const h = !!(G.carry && G.carry.horiz), w = 4, sx = sway() * 4 * amt;
     c.beginPath(); c.ellipse(kx + sx, ky + 3, (h ? 11 : 7) + w, (h ? 7 : 11) + w * 0.8, 0, 0, Math.PI * 2); c.fill();
   }
@@ -495,6 +513,8 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   // 燭火插在棺蓋上
   coffinCandles(c, kx, ky, !!(G.carry && G.carry.horiz), coffinMax(), Math.max(0, G.run!.coffin));
 
+  // 正在死的敵人（屍體、血）
+  drawDeaths(c, cur());
   // 敵人
   for (const e of G.enemies) {
     if (e.st === 'wait' || e.st === 'hold') continue;
@@ -511,10 +531,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     const art = hasSprite(e.t);
     if (art) {
       // 動作：走路循環；預告先站好、後段舉刀；打下去後停在揮出那格，再收回（1-4-3-4-1）
-      let row = 'attack', f = 0;
-      if (e.st === 'windup') f = 1 - e.tm / (e.wd ?? d.wind) < 0.4 ? 0 : 3;
-      else if (e.st === 'recover') { const el = d.rec - e.tm; f = el < 0.36 ? 2 : el < 0.48 ? 3 : 0; }
-      else if (e.st !== 'stun') { row = 'walk'; f = Math.floor(performance.now() / 150) % 4; }
+      const [row, f] = animOf(e, d);
       if (e.st === 'stun') c.globalAlpha = 0.7;
       drawSprite(c, e.t, row, f, e.x, e.y + d.r, faceRight(e, DX8[row === 'walk' && e.md >= 0 ? e.md : e.dir]), e.flash > 0);
       c.globalAlpha = 1;
@@ -679,7 +696,8 @@ function drawFinish(c: Ctx, rw: number, rh: number, kx: number, ky: number) {
   c.fillStyle = g; c.fillRect(0, 0, rw, rh);
   if (f.k === 'win') {
     c.save(); c.translate(x, y); c.rotate(k * 0.9 * (v.vx < 0 ? -1 : 1));
-    if (k < 0.55) rect(c, -v.r, -v.r, v.r * 2, v.r * 2, f.t < 0.1 ? '#fff' : v.col);
+    if (v.spr) { /* 有 sprite 的敵人用自己的死法，不畫色塊 */ }
+    else if (k < 0.55) rect(c, -v.r, -v.r, v.r * 2, v.r * 2, f.t < 0.1 ? '#fff' : v.col);
     else {
       // 後半散成四塊淡掉
       const q = (k - 0.55) / 0.45, o = v.r / 2 + q * 7, w = v.r * (1 - q * 0.6);
