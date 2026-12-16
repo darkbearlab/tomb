@@ -52,5 +52,8 @@ export const sfx = {
   deny: () => beep(150, 0.1, 'square', 0.05),
   door: () => beep(200, 0.2, 'triangle', 0.06, -80),
   miracle: () => { beep(440, 0.4, 'sawtooth', 0.06, 880); beep(880, 0.5, 'triangle', 0.06, 440, 0.1); buzz(80); },
+  // 節拍試作的鼓聲：整拍重、半拍輕
+  beat: (strong: boolean) => strong ? beep(78, 0.09, 'sine', 0.16, -30) : beep(1900, 0.02, 'triangle', 0.018),
+  onBeat: () => beep(1180, 0.05, 'triangle', 0.05, 120),
   over: () => { beep(220, 0.3, 'sawtooth', 0.07, -120); beep(110, 0.6, 'sawtooth', 0.07, -60, 0.3); },
 };

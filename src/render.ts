@@ -2,10 +2,11 @@ import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
-  saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear } from './game';
+  saint, coffin, coffinMax, auraSlow, empowered, cpos, inWindow, projNear, titleItems, titleGeom } from './game';
 import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
+import { beat, BEAT, CHARTS, beatPhase } from './beat';
 import { Dir4, desecration, carryRoutes, canFastTravel } from './map';
 
 type Ctx = CanvasRenderingContext2D;
@@ -31,10 +32,59 @@ function flameRing(c: Ctx, x: number, y: number, rx: number, ry: number, total: 
     const a = -Math.PI / 2 + i * Math.PI * 2 / total;
     const fx = Math.round(x + Math.cos(a) * rx), fy = Math.round(y + Math.sin(a) * ry);
     if (i >= alive) { rect(c, fx - 1, fy, 2, 1, '#4a3a22'); continue; }
-    const f = Math.floor(t / 150 + i * 2.3) % 3 === 0 ? 1 : 0; // 輪流跳一下
+    const f = beat.on ? Math.round(2.4 * land()) : Math.floor(t / 150 + i * 2.3) % 3 === 0 ? 1 : 0; // 輪流跳一下；節拍試作是整圈一起在拍上竄高
     rect(c, fx - 1, fy - 2 - f, 2, 3 + f, '#ffa733');
     rect(c, fx - 1, fy, 2, 1, '#ffe9a8');
   }
+}
+
+// ───────────── 節拍試作：跟著拍子動 ─────────────
+/** 剛落地時是 1，很快退到 0 */
+const land = () => Math.max(0, 1 - beatPhase() / 0.35);
+/** 跳起的高度：一拍一個拋物線，正好在拍上落地，看得出什麼時候會到 */
+const hopY = (h: number) => { const u = beatPhase(); return 4 * u * (1 - u) * h; };
+/** 以腳底為準：往上跳、落地時壓扁一下。畫完要 c.restore() */
+function pushHop(c: Ctx, x: number, foot: number, h: number) {
+  c.save();
+  if (!beat.on) return;
+  const k = 0.16 * Math.max(0, 1 - beatPhase() / 0.2);
+  rect(c, x - 5, foot - 1, 10, 2, 'rgba(0,0,0,0.3)');
+  c.translate(x, foot - hopY(h)); c.scale(1 + k, 1 - k); c.translate(-x, -foot);
+}
+/** 譜面：一格一個記號，拍子走到的那一格會亮 */
+function drawCharts(c: Ctx, x: number, y: number, gap: number, live: boolean) {
+  for (const r of CHARTS) {
+    const now = live ? Math.floor(beat.t / BEAT.grid + 0.5) % r.seq.length : -1;
+    text(c, r.name, x, y, 9, '#ffe9a8'); text(c, r.note, x + 42, y, 8, '#8f897a');
+    [...r.seq].forEach((ch, i) => {
+      const px = x + 78 + i * 18, on = i === now;
+      if (on) rect(c, px - 8, y - 8, 16, 16, 'rgba(255,233,168,0.22)');
+      const col = on ? '#fff' : '#cfc9ba';
+      if (ch === '●') disc(c, px, y, 4, col);
+      else if (ch === '━') rect(c, px - 16, y - 1.5, 32, 3, col);
+      else if (ch === '◇') { c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(px, y, 4, 0, Math.PI * 2); c.stroke(); }
+      else rect(c, px - 1, y - 1, 2, 2, '#6a6478');
+    });
+    y += gap;
+  }
+}
+function drawBeatHelp(c: Ctx) {
+  const { W, safeT } = view;
+  let y = safeT + 26;
+  text(c, '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
+  y += 24;
+  // 示範：跳著的聖徒
+  pushHop(c, W / 2, y + 22, 9); rect(c, W / 2 - 5, y + 10, 10, 12, SAINTS[G.pick.saint].col); c.restore();
+  rect(c, W / 2 - 30, y + 22, 60, 1, '#4a4658');
+  y += 40;
+  for (const s of ['落地是一拍，跳到最高是半拍，一格＝半拍', '照格數按 A 出招，按偏一點也會出', '踩在格子上，收尾那招會更痛'])
+    { text(c, s, W / 2, y, 9, '#cfc9ba', 'center'); y += 13; }
+  y += 8;
+  drawCharts(c, 22, y, 20, true);
+  y += 58;
+  text(c, '●按　━按住　○空　圓圈＝放開', W / 2, y, 8, '#8f897a', 'center'); y += 13;
+  text(c, '敵人的攻擊也落在整拍：踩拍按 B 就是精準', W / 2, y, 9, '#9fe8ff', 'center'); y += 18;
+  text(c, 'A：開始　B：返回', W / 2, y, 11, '#fff', 'center');
 }
 
 function disc(c: Ctx, x: number, y: number, r: number, col: string) {
@@ -58,6 +108,7 @@ export function render(c: Ctx) {
 
   if (G.screen === 'saint') { drawSaintPick(c); drawControls(c); return; }
   if (G.screen === 'coffin') { drawCoffinPick(c); drawControls(c); return; }
+  if (G.screen === 'beat') { drawBeatHelp(c); drawControls(c); return; }
   if (G.screen === 'revive' && G.run) { drawRevive(c); return; }
   if (G.screen === 'title' || !G.run) { drawTitle(c); drawControls(c); return; }
 
@@ -146,6 +197,9 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, x, y, TILE, TILE, ((x + y) / TILE) & 1 ? (on ? '#6a5f45' : '#3b3846') : (on ? '#63583f' : '#373442'));
     }
 
+  // 節拍試作：整片地板在拍上亮一下，眼睛盯著敵人時也看得到拍子
+  if (beat.on) rect(c, TILE, TILE, rw - TILE * 2, rh - TILE * 2, `rgba(255,233,168,${0.07 * land()})`);
+
   // 格局：牆柱、可破壞物、坑
   for (let gy = 0; gy < room.grid.length; gy++) {
     const row = room.grid[gy];
@@ -216,6 +270,14 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.beginPath(); c.arc(kx, ky, auraR(), 0, Math.PI * 2); c.stroke();
   c.globalAlpha = 1;
 
+  if (beat.on) {
+    // 一圈往聖棺收，碰到光環的邊就是落拍
+    const u = beatPhase();
+    c.globalAlpha = 0.1 + 0.4 * u; c.lineWidth = 1;
+    c.beginPath(); c.arc(kx, ky, auraR() + 16 * (1 - u), 0, Math.PI * 2); c.stroke();
+    c.globalAlpha = 1;
+  }
+
   // 蠟燭點：放了的有燭火，沒放的是空燭台
   room.lamps.forEach((t, i) => {
     const { x: lx, y: ly } = tileCenter(t);
@@ -248,12 +310,12 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   for (const e of G.enemies) {
     if (e.st !== 'windup') continue;
     const d = EDEF[e.t];
-    const k = 1 - e.tm / d.wind;
+    const wd = e.wd ?? d.wind, k = Math.min(1, Math.max(0, 1 - e.tm / wd));
     c.save();
     c.translate(e.x, e.y); c.rotate(e.dir * Math.PI / 4);
     // 預告的最後一小段是「精準時機」：這時候按 B 有獎勵。用亮藍色標出來
     const hot = inWindow(e);
-    const kw = Math.max(0, 1 - PRECISE.window / d.wind); // 精準時機從進度條的哪裡開始
+    const kw = Math.max(0, 1 - PRECISE.window / wd); // 精準時機從進度條的哪裡開始
     const kind = atkKind(e.t);
     if (kind === 'lob') {
       // 投擲：預告畫在落點。紅圈由內往外長滿就是落地；最後一小段變藍
@@ -338,6 +400,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
       continue;
     }
+    pushHop(c, e.x, e.y + d.r, 3);
     const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : d.col;
     if (d.fly) {
       // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子
@@ -367,6 +430,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, hx - 1, hy - 8, 2, 4, on ? '#ffcf5a' : '#fff');
       rect(c, hx - 1, hy - 3, 2, 2, on ? '#ffcf5a' : '#fff');
     }
+    c.restore();
   }
 
   // 玩家
@@ -388,6 +452,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, p.x - 5 - DX[p.ddir] * 20, p.y - 6 - DY[p.ddir] * 20, 10, 12, 'rgba(120,200,255,0.18)');
   }
   if (!blink) {
+    pushHop(c, p.x, p.y + 6, 5);
     const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : p.st === 'stagger' ? '#6b6680' : saint().col;
     if (empowered()) { // 強化型態：身上有一圈光
       c.globalAlpha = 0.35 + 0.25 * Math.sin(performance.now() / 80);
@@ -403,10 +468,11 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       c.beginPath(); c.arc(p.x, p.y, 11, a - 1.0, a + 1.0); c.stroke();
     }
     rect(c, p.x + DX[p.dir] * 5 - 1.5, p.y + DY[p.dir] * 5 - 1.5, 3, 3, '#fff3c4');
+    c.restore();
   }
   // 節拍條：揮完第 1、2 下之後，游標從左跑到右。
   // 綠色區段按 A = 接下一下連段；金色區段按 A = 停頓後的重擊；灰色 = 按了會從頭來
-  if (G.phase !== 'prep' && (p.step === 1 || p.step === 2) && (p.st === 'swing' || p.st === 'idle')) {
+  if (!beat.on && G.phase !== 'prep' && (p.step === 1 || p.step === 2) && (p.st === 'swing' || p.st === 'idle')) {
     const sw = saint().swings[p.step]!;
     const total = sw.dur + COMBO.delayEnd;
     const t = p.st === 'swing' ? p.t : sw.dur + (G.now - p.endAt);
@@ -422,9 +488,19 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     }
   }
   if (p.st === 'charge') {
-    const k = Math.min(1, p.chargeT / COMBO.chargeFull);
+    const k = Math.min(1, p.chargeT / (beat.on ? BEAT.hold * BEAT.grid : COMBO.chargeFull));
     rect(c, p.x - 6, p.y - 11, 12, 2, '#222');
     rect(c, p.x - 6, p.y - 11, 12 * k, 2, k >= 1 ? '#fff' : '#ffb347');
+  }
+
+  if (beat.on) {
+    // 這一套踩準了幾下（金點），和剛才那一下的判定
+    for (let i = 0; i < Math.min(BEAT.maxBonus, beat.count); i++) rect(c, p.x - 4 + i * 5, p.y + 10, 3, 3, '#ffd76a');
+    if (beat.jud.t > 0) {
+      c.globalAlpha = Math.min(1, beat.jud.t * 5);
+      text(c, beat.jud.s, p.x, p.y - 22 - (0.4 - beat.jud.t) * 10, 8, beat.jud.good ? '#ffd76a' : '#9aa0b8', 'center');
+      c.globalAlpha = 1;
+    }
   }
 
   for (const b of G.projs) {
@@ -545,6 +621,8 @@ const statLines = (st: { time: number; dmg: number; precise: number; kills: numb
   `完美時機　${st.precise} 次`,
   `受到傷害　${st.hurt / 2} 顆心`,
   `聖棺受損　${st.coffinHurt} 盞`,
+  ...(beat.on ? [`踩拍　${beat.st.n ? Math.round(beat.st.good / beat.st.n * 100) : 0}%（整局 ${beat.st.good}／${beat.st.n}）`,
+    `按鍵延遲校正　${Math.round(beat.off * 1000)} 毫秒`] : []),
 ];
 
 /** 敗北演出：畫面定住，兩個大字浮現，接著整個轉黑 */
@@ -583,12 +661,13 @@ function drawTitle(c: Ctx) {
   rect(c, W / 2 - 4, y - 48, 8, 2, '#5a4320');
   text(c, '聖墓護棺', W / 2, y, 26, '#ffe9a8', 'center');
   text(c, '原型 v0.2', W / 2, y + 22, 9, '#8f897a', 'center');
-  if (G.hasSave) {
-    text(c, 'A：繼續上次的進度', W / 2, y + 56, 11, '#fff', 'center');
-    text(c, 'B：重新開始', W / 2, y + 74, 11, '#cfc9ba', 'center');
-  } else if (Math.floor(performance.now() / 500) % 2 === 0) {
-    text(c, '按 A 開始', W / 2, y + 60, 12, '#fff', 'center');
-  }
+  const tg = titleGeom();
+  titleItems().forEach((it, i) => {
+    const my = tg.y0 + i * tg.h + tg.h / 2, on = i === G.titleSel;
+    if (on) rect(c, W / 2 - 62, my - 9, 124, 18, 'rgba(255,233,168,0.18)');
+    text(c, it.label, W / 2, my, 11, on ? '#fff' : '#a09a8a', 'center');
+  });
+  text(c, '推上下選擇，A 或點選確認', W / 2, tg.y0 + titleItems().length * tg.h + 10, 8, '#8f897a', 'center');
 }
 
 function drawMap(c: Ctx) {
@@ -884,6 +963,7 @@ function drawMenu(c: Ctx) {
     text(c, run.relics.length ? `聖物 ${run.relics.length} / ${MAX_RELICS}：祝福 ${good}、詛咒 ${bad}（綠＝加成　紅＝懲罰）` : '還沒有聖物，數值都是基本值',
       W / 2, y, 8, '#cfc9ba', 'center');
     end = y + 6;
+    if (beat.on) { drawCharts(c, 22, y + 14, 14, false); end = y + 48; }
   } else if (pm.tab === 1) {
     text(c, '未洗滌的聖物帶著詛咒，在聖泉洗滌後變成祝福', W / 2, safeT + 40, 8, '#cfc9ba', 'center');
     relicList(c, true);
@@ -894,7 +974,7 @@ function drawMenu(c: Ctx) {
     text(c, hint, W / 2, end, 9, G.menu.confirm ? '#ff9b8a' : '#cfc9ba', 'center');
     end += 8;
   } else {
-    const labels = ['音量', '按鈕大小', '按鈕位置', '按鈕位置'];
+    const labels = ['音量', '按鈕大小', '按鈕位置', '按鈕位置', ...(beat.on ? ['離開試作'] : [])];
     for (let i = 0; i < labels.length; i++) {
       const y = g.rowY + i * g.rowH, on = i === pm.sel, my = y + (g.rowH - 3) / 2;
       rect(c, 10, y, W - 20, g.rowH - 3, on ? 'rgba(255,233,168,0.20)' : 'rgba(255,255,255,0.05)');
@@ -909,7 +989,7 @@ function drawMenu(c: Ctx) {
         text(c, v, (g.minusX + g.plusX) / 2, my, 11, '#ffe9a8', 'center');
       } else {
         rect(c, W - 100, my - 10, 86, 20, 'rgba(255,255,255,0.16)');
-        text(c, i === 2 ? '拖曳編輯' : '恢復預設', W - 57, my, 10, '#ffe9a8', 'center');
+        text(c, i === 2 ? '拖曳編輯' : i === 3 ? '恢復預設' : '回到標題', W - 57, my, 10, '#ffe9a8', 'center');
       }
     }
     end = g.rowY + labels.length * g.rowH + 8;
