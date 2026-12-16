@@ -1723,7 +1723,7 @@ export function update(dt: number) {
   if (beat.on) {
     const fight = g.phase !== 'prep', n = beatTick(g.finish ? dt * 0.3 : fight ? dt : dt * BEAT.calmRate);
     if (n >= 0 && fight && !g.finish) {
-      sfx.heart(n % BEAT.whole === 0, clamp(g.run!.coffin / coffinMax(), 0, 1), clamp(desecration(g.run!) / BEAT.dimDes, 0, 1));
+      sfx.heart(n % BEAT.whole === 0, clamp(g.run!.coffin / coffinMax(), 0, 1), clamp(desecration(g.run!) / BEAT.swayDes, 0, 1));
       if (n % (BEAT.whole * 4) === 0) sfx.toll();
     }
     beat.vis = fight ? Math.min(1, beat.vis + dt / 0.4) : Math.max(BEAT.calmVis, beat.vis - dt / 1.2);

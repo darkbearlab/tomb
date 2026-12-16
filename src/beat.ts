@@ -20,8 +20,8 @@ export const BEAT = {
   depth: 4, breadth: 3, // 試作的地城大小
   dashCd: 0.3,     // 衝刺冷卻縮短，才能每一拍都按得到 B（衝刺 0.14＋冷卻 0.3 < 一拍）
   beam: 140,       // 拍上射擊最遠打多遠
-  // 壓暗：點亮的房間只微微一晃；沒點亮的房間隨褻瀆加深（到 dimDes 為止）。下限讓拍子永遠看得見
-  dimLit: 0.3, dimMin: 0.42, dimMax: 0.78, dimDes: 4,
+  // 影子擺盪的幅度（倍率）：點亮的房間最小；沒點亮的房間隨褻瀆變大（到 swayDes 為止）
+  swayLit: 0.6, swayMin: 0.8, swayMax: 1.3, swayDes: 4,
   // 戰鬥外：拍子放慢成幾倍速、表現剩多強。沒有聲音，只剩燭火和影子緩緩起伏
   calmRate: 0.45, calmVis: 0.38,
   seg: 28,         // 跳段子彈一拍跳幾像素
@@ -101,19 +101,16 @@ export function beatPress() {
 export const beatPhase = (shift = 0) => { const w = BEAT.grid * BEAT.whole; return ((beat.t + shift * BEAT.grid) % w) / w; };
 /**
  * 拍子的表現。身體是預告：慢慢下沉，最低點就是拍點，站直的那一刻是半拍。
- * 燭火是確認：拍點一到猛然一暗，半拍之前亮回來。
+ * 影子像鐘擺：每一拍擺到一邊的盡頭、拉得最長，半拍經過正中、最短。亮度不跟著拍子變，久看才不會不舒服。
  */
 export const sink = (shift = 0) => {
   const u = beatPhase(shift);
   return beat.vis * (u < 0.5 ? (1 - u * 2) ** 2 : (u * 2 - 1) ** 1.6);
 };
-export const dip = () => {
-  const u = beatPhase(), calm = Math.min(1, (1 - beat.vis) / (1 - BEAT.calmVis));
-  const sharp = Math.max(0, 1 - u * 2) ** 1.5, slow = 0.5 - 0.5 * Math.cos(u * Math.PI * 2); // 戰鬥外沒有猛然那一下，像呼吸
-  return beat.vis * (sharp * (1 - calm) + slow * calm);
-};
-/** 這一拍的亂數（-1～1）：決定火苗往哪邊歪、暗多少。時間一定準，只有樣子不一樣 */
-export const gust = () => { const v = Math.sin(Math.floor(beat.t / (BEAT.grid * BEAT.whole)) * 127.1 + 3.7) * 43758.5; return (v - Math.floor(v)) * 2 - 1; };
+/** 鐘擺的位置（-1～1）：拍點時在盡頭，下一拍換另一邊 */
+export const sway = () => beat.vis * Math.cos(beat.t / (BEAT.grid * BEAT.whole) * Math.PI);
+/** 影子拉長多少（0～1）：拍點最長、半拍最短 */
+export const stretch = () => beat.vis * Math.cos(beat.t / (BEAT.grid * BEAT.whole) * Math.PI) ** 2;
 
 /** 從現在起大約 sec 秒後，最接近的落點（至少一格後）。every、phase 見 RHYTHM */
 export function beatLand(sec: number, every: number = BEAT.whole, phase = 0): number {

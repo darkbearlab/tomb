@@ -6,7 +6,7 @@ import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, rel
 import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
-import { beat, BEAT, CHARTS, sink, dip, gust, RHYTHM } from './beat';
+import { beat, BEAT, CHARTS, sink, sway, stretch, RHYTHM } from './beat';
 import { Dir4, desecration, carryRoutes, canFastTravel } from './map';
 
 type Ctx = CanvasRenderingContext2D;
@@ -22,13 +22,12 @@ function text(c: Ctx, s: string, x: number, y: number, size: number, col: string
   c.fillStyle = col;
   c.fillText(s, Math.round(x), Math.round(y));
 }
-/** 一小朵火：平常輪流跳動；節拍試作裡在拍上被震得縮起來、往一邊歪，再長回來 */
+/** 一小朵火：輪流跳動；節拍試作裡火尖跟著影子反方向擺 */
 function flame(c: Ctx, x: number, y: number, i: number) {
-  const on = beat.on && beat.vis > 0, d = on ? dip() : 0;
-  const tall = Math.floor(performance.now() / 150 + i * 2.3) % 3 === 0 ? 4 : 3;
-  const h = Math.max(1, Math.round(tall - 3 * d)), lean = on ? Math.round(gust() * 2 * d) : 0;
-  rect(c, x - 1 + lean, y - h, 2, h, d > 0.6 ? '#b8621f' : '#ffa733');
-  if (d < 0.6) rect(c, x - 1, y - 1, 2, 1, '#ffe9a8');
+  const lean = beat.on && beat.vis > 0 ? Math.round(-sway() * 1.4) : 0;
+  const h = Math.floor(performance.now() / 150 + i * 2.3) % 3 === 0 ? 4 : 3;
+  rect(c, x - 1 + lean, y - h, 2, h - 1, '#ffa733');
+  rect(c, x - 1, y - 2, 2, 2, '#ffa733'); rect(c, x - 1, y - 1, 2, 1, '#ffe9a8');
 }
 /**
  * 聖棺的燭火：蠟燭插在棺蓋邊緣一圈，一點耐久一根，所以抬棺時跟著走。
@@ -66,27 +65,23 @@ function pushSink(c: Ctx, x: number, foot: number, depth: number, shift = 0, dro
   const k = sink(shift);
   c.translate(x, foot + drop * k); c.scale(1 + depth * 0.45 * k, 1 - depth * k); c.translate(-x, -foot);
 }
-/** 這間房在拍上會暗多少（0～1） */
-function dimDepth() {
-  const run = G.run!, des = clampN(desecration(run) / BEAT.dimDes, 0, 1);
-  return cur().lit ? BEAT.dimLit : BEAT.dimMin + (BEAT.dimMax - BEAT.dimMin) * des;
-}
-/** 東西被棺上的燭光照出的影子：永遠背向聖棺。火一暗就拉長，並跟著火苗晃 */
-function castShadow(c: Ctx, x: number, y: number, w: number, kx: number, ky: number, len: number) {
+const desK = () => G.run ? clampN(desecration(G.run) / BEAT.swayDes, 0, 1) : 0;
+/** 這間房的影子擺多大 */
+const swayAmt = () => !G.run ? 1 : cur().lit ? BEAT.swayLit : BEAT.swayMin + (BEAT.swayMax - BEAT.swayMin) * desK();
+/** 東西被棺上的燭光照出的影子：永遠背向聖棺，像鐘擺一樣左右擺，擺到盡頭時最長 */
+function castShadow(c: Ctx, x: number, y: number, w: number, kx: number, ky: number, len: number, amt: number) {
   const d = Math.hypot(x - kx, y - ky);
   if (d < 6) return;
-  const a = Math.atan2(y - ky, x - kx) + gust() * 0.22 * dip(), L = len * (1 + 1.1 * dip());
+  const a = Math.atan2(y - ky, x - kx) + sway() * 0.42 * amt, L = len * (1 + 0.9 * amt * stretch());
   const ux = Math.cos(a), uy = Math.sin(a), wx = -uy * w / 2, wy = ux * w / 2;
   c.beginPath(); c.moveTo(x + wx, y + wy); c.lineTo(x - wx, y - wy);
   c.lineTo(x + ux * L - wx * 1.35, y + uy * L - wy * 1.35); c.lineTo(x + ux * L + wx * 1.35, y + uy * L + wy * 1.35);
   c.closePath(); c.fill();
 }
-/** 光圈：聖棺附近暗得少、外圍暗得多；拍上整圈縮一下。燭火剩越少圈越小 */
+/** 四周固定的暗：不跟拍子變。褻瀆越高越暗，燭火剩越少光圈越小 */
 function drawDim(c: Ctx, rw: number, rh: number, kx: number, ky: number) {
-  const left = clampN(G.run!.coffin / coffinMax(), 0, 1), d = dip();
-  const deep = dimDepth(), a = beat.vis * 0.14 + deep * d * (0.88 + 0.12 * gust());
-  const R = (70 + 50 * left) * (1 - 0.25 * d);
-  const g = c.createRadialGradient(kx, ky, 8, kx, ky, R);
+  const left = clampN(G.run!.coffin / coffinMax(), 0, 1), a = cur().lit ? 0.1 : 0.2 + 0.3 * desK();
+  const g = c.createRadialGradient(kx, ky, 8, kx, ky, 70 + 50 * left);
   g.addColorStop(0, `rgba(6,5,12,${a * 0.2})`); g.addColorStop(0.45, `rgba(6,5,12,${a * 0.55})`); g.addColorStop(1, `rgba(6,5,12,${a})`);
   c.fillStyle = g; c.fillRect(0, 0, rw, rh);
 }
@@ -112,12 +107,13 @@ function drawBeatHelp(c: Ctx) {
   let y = safeT + 26;
   text(c, beat.hop ? '節拍試作：跳段子彈' : '節拍試作', W / 2, y, 16, '#ffe9a8', 'center');
   y += 24;
-  // 示範：下沉的聖徒，旁邊兩根蠟燭在拍上暗一下
+  // 示範：下沉的聖徒，影子在腳下左右擺
+  c.fillStyle = '#2a2833'; castShadow(c, W / 2, y + 22, 9, W / 2, y - 10, 11, 1);
   pushSink(c, W / 2, y + 22, 0.3); rect(c, W / 2 - 5, y + 10, 10, 12, SAINTS[G.pick.saint].col); c.restore();
   for (const s of [-1, 1]) { rect(c, W / 2 + s * 20 - 1, y + 16, 2, 6, '#efe4c8'); flame(c, W / 2 + s * 20, y + 16, s + 1); }
   rect(c, W / 2 - 30, y + 22, 60, 1, '#4a4658');
   y += 40;
-  for (const s of ['沉到最低、燭火一暗是一拍，站直是半拍', '一格＝半拍，照格數按 A 出招，按偏一點也會出', '踩在格子上，收尾那招會更痛'])
+  for (const s of ['沉到最低、影子擺到底是一拍，站直是半拍', '一格＝半拍，照格數按 A 出招，按偏一點也會出', '踩在格子上，收尾那招會更痛'])
     { text(c, s, W / 2, y, 9, '#cfc9ba', 'center'); y += 13; }
   y += 8;
   drawCharts(c, 22, y, 20, true);
@@ -244,9 +240,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   if (beat.on && beat.vis > 0) {
     const k = cpos();
     c.save(); c.beginPath(); c.rect(TILE, TILE, rw - TILE * 2, rh - TILE * 2); c.clip();
+    const amt = swayAmt();
     c.fillStyle = 'rgba(8,6,14,0.34)';
     room.grid.forEach((row, gy) => { for (let gx = 0; gx < row.length; gx++) if (row[gx] === T_WALL || row[gx] === T_BREAK)
-      castShadow(c, (gx + 1.5) * TILE, (gy + 1.5) * TILE, 13, k.x, k.y, 15); });
+      castShadow(c, (gx + 1.5) * TILE, (gy + 1.5) * TILE, 13, k.x, k.y, 15, amt); });
     c.restore();
   }
 
@@ -289,8 +286,8 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     }
   }
 
-  // 節拍試作：拍上壓暗。只壓地板和牆，門的警示、預告和角色都在這之後才畫，維持原本的亮度
-  if (beat.on && beat.vis > 0) { const k = cpos(); drawDim(c, rw, rh, k.x, k.y); }
+  // 節拍試作：四周固定壓暗。只壓地板和牆，門的警示、預告和角色都在這之後才畫，維持原本的亮度
+  if (beat.on) { const k = cpos(); drawDim(c, rw, rh, k.x, k.y); }
 
   // 門
   const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 90);
@@ -417,10 +414,11 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
 
   // 節拍試作：人和敵人的影子背向聖棺；聖棺自己的影子壓在棺底，火一暗就往外擴
   if (beat.on && beat.vis > 0) {
+    const amt = swayAmt();
     c.fillStyle = 'rgba(8,6,14,0.4)';
-    castShadow(c, G.p.x, G.p.y + 5, 9, kx, ky, 11);
-    for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn') castShadow(c, e.x, e.y + EDEF[e.t].r - 1, EDEF[e.t].r * 1.7, kx, ky, 11);
-    const h = !!(G.carry && G.carry.horiz), w = 3 + 4 * dip(), sx = gust() * 3 * dip();
+    castShadow(c, G.p.x, G.p.y + 5, 9, kx, ky, 11, amt);
+    for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn') castShadow(c, e.x, e.y + EDEF[e.t].r - 1, EDEF[e.t].r * 1.7, kx, ky, 11, amt);
+    const h = !!(G.carry && G.carry.horiz), w = 4, sx = sway() * 4 * amt;
     c.beginPath(); c.ellipse(kx + sx, ky + 3, (h ? 11 : 7) + w, (h ? 7 : 11) + w * 0.8, 0, 0, Math.PI * 2); c.fill();
   }
 
