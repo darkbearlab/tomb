@@ -1,3 +1,4 @@
+import { setBotOn, runSim, type SimOpts } from './bot';
 import { bumpLayout } from './layout';
 import { view } from './view';
 import { VIEW_W, TEST } from './config';
@@ -48,6 +49,12 @@ document.addEventListener('visibilitychange', () => {
 });
 
 (window as any).__G = G; // 除錯用
+// 機器人與模擬（bot.ts）：__bot(true) 接手目前這局；__sim({ sizes: ['S','M','L'], reach: [1, 0.8] }) 跑完把結果放在 __simOut
+{
+  const w = window as any;
+  w.__bot = (on = true, god = false) => setBotOn(on, god);
+  w.__sim = (o?: SimOpts) => { w.__simOut = null; w.__simProgress = 'start'; runSim(o).then(r => { w.__simOut = r; }, e => { w.__simProgress = 'error: ' + e; }); };
+}
 if (TEST.on) startTest(); // 從編輯器按「試玩」開的
 (window as unknown as { __step: (n: number) => void }).__step = n => { for (let i = 0; i < n; i++) { update(STEP); endFrame(); } }; // 測試用：直接推進 n 格，不用等畫面
 (window as unknown as { __bump: () => void }).__bump = bumpLayout; // 測試用：手動改了格局之後讓尋路快取失效

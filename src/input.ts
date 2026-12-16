@@ -63,6 +63,12 @@ let touchDir = -1;
 // 標準配置：左搖桿或十字鍵＝移動；下、左兩顆（Xbox 的 A/X、PS 的 ✕/□）＝A 攻擊；
 // 右、上兩顆（Xbox 的 B/Y、PS 的 ○/△）＝B；Start＝暫停選單；Select/Back＝地圖
 const PAD_DEAD = 0.35;
+/** 機器人的按鍵（bot.ts）：on 的時候和手把一樣併進輸入 */
+const botPad = { on: false, dir: -1, a: false, b: false };
+export function setBot(on: boolean, dir = -1, a = false, b = false) {
+  if (botPad.on === on && botPad.dir === dir && botPad.a === a && botPad.b === b) return;
+  botPad.on = on; botPad.dir = dir; botPad.a = a; botPad.b = b; recompute();
+}
 const pad = { dir: -1, a: false, b: false, start: false, select: false, used: false };
 
 /** 每一格畫面開始時呼叫：讀手把狀態。手把沒有事件，只能自己輪詢 */
@@ -149,9 +155,9 @@ function recompute() {
   input.held = ptrs.size > 0;
   if (!hasStick) stick.active = false;
   const kd = keyDir();
-  input.dir = sd >= 0 ? sd : kd >= 0 ? kd : pad.dir;
-  setA(a || pad.a || keys.has('KeyJ') || keys.has('KeyZ'));
-  setB(b || pad.b || keys.has('KeyK') || keys.has('KeyX'));
+  input.dir = sd >= 0 ? sd : kd >= 0 ? kd : botPad.on && botPad.dir >= 0 ? botPad.dir : pad.dir;
+  setA(a || pad.a || botPad.a || keys.has('KeyJ') || keys.has('KeyZ'));
+  setB(b || pad.b || botPad.b || keys.has('KeyK') || keys.has('KeyX'));
 }
 
 const inRect = (x: number, y: number, r: { x: number; y: number; w: number; h: number }, pad = 7) =>

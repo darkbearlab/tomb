@@ -6,13 +6,14 @@ import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from 
 import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
+import { recAtk, recRoom, recSample, clearStats, type AtkK } from './stats';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat, tagRoom, carryRoutes, defaultDest, nextDest } from './map';
 import { STORY } from './story';
 import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
-  T_FLOOR, T_BREAK, T_LAVA, T_PIT, T_VOID, T_WALL, type Mover, applyTemplate, templateError, tileCenter, templateDoors } from './layout';
+  T_FLOOR, T_BREAK, T_LAVA, T_PIT, T_VOID, T_WALL, type Mover, applyTemplate, templateError, tileCenter, templateDoors, buildLayout } from './layout';
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
@@ -20,7 +21,7 @@ import {
 } from './relics';
 import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL } from './beat';
 
-export type Screen = 'title' | 'beat' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive' | 'story' | 'tutend';
+export type Screen = 'stats' | 'title' | 'beat' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive' | 'story' | 'tutend';
 export type Phase = 'intro' | 'combat' | 'prep';
 type PState = 'idle' | 'swing' | 'dash' | 'charge' | 'guard' | 'ghost' | 'stagger';
 type EState = 'hold' | 'wait' | 'spawn' | 'enter' | 'chase' | 'windup' | 'recover' | 'stun' | 'charge';
@@ -54,7 +55,7 @@ export const COFFIN_R = 11;
 
 /** 暫停選單的版面（畫面和點擊判定共用） */
 export const MENU_TABS = ['狀態', '聖物', '設定'] as const;
-export const setRows = () => beat.on ? 5 : 4; // 節拍試作多一列「回到標題」
+export const setRows = () => beat.on ? 7 : 6; // 節拍版多一列「回到標題」
 export function menuGeom() {
   const { W, safeT } = view;
   return { tabY: safeT + 8, tabH: 20, tabW: W / 3, rowY: safeT + 50, rowH: 30, minusX: W - 86, plusX: W - 24 };
@@ -88,6 +89,8 @@ export const G = {
   finish: null as null | { k: 'win' | 'saint' | 'coffin'; t: number; s: number; why: string; done: boolean },
   lastKill: { x: 0, y: 0, vx: 0, vy: 0, r: 6, col: '#fff', spr: false }, // 最後倒下的敵人，慢動作裡畫牠飛出去
   stat: newStat(),   // 這間房這一場戰鬥的數據
+  statPage: 0,       // 統計畫面看哪位聖徒（-1＝看全部的說明）
+  statClear: false,  // 統計畫面：再按一次 A 才清除
   clearT: 0,         // 打完後倒數幾秒跳出結算畫面
   lavaT: 0,          // 站在岩漿上：距離下一次受傷還有幾秒（不在岩漿上時是 -1）
   tut: null as null | { step: number; a: number; b: number; wait: number }, // 教學房的進度（見 tutTick）
@@ -281,6 +284,37 @@ function setBeat(on: boolean) {
   beat.on = on; beatReset();
   setSaveDisabled(on || TEST.on);
   G.hasSave = loadRun() !== null;
+}
+
+/** 給機器人用：每一格 update 開頭先呼叫（見 bot.ts） */
+export const hooks: { pre?: () => void } = {};
+
+/**
+ * 模擬用：用指定的聖徒開一局節拍版，把目前這間房改成指定大小、重抽格局，
+ * 放進指定的敵人直接開打（不存檔、沒有援軍）。reachK 會再乘在揮擊距離上
+ */
+export function simRoom(saintId: string, size: SizeK, types: EType[], reachK = 1, doorShare = 0) {
+  setBeat(true);
+  G.pick.saint = Math.max(0, SAINTS.findIndex(s => s.id === saintId));
+  startNew();
+  const run = G.run!, room = cur();
+  for (const r of run.rooms) if (r.id !== room.id) r.opened = false;
+  room.size = size; room.lit = false; room.looted = true; // 不掉寶，免得撿東西改變數值
+  buildLayout(room, Math.random); tagRoom(room); bumpLayout();
+  resetRoomState(); placePlayer();
+  G.mods.reach *= reachK;
+  beat.pressT = 1e9;
+  G.stat = newStat(); G.clearT = 0;
+  // doorShare：後面這一份當成援軍，第二波從門口進來（實際玩的時候援軍是成群走門的）
+  const nDoor = Math.round(types.length * doorShare), doors = Object.keys(room.doors) as Dir4[];
+  const native = types.slice(0, types.length - nDoor), extra = types.slice(types.length - nDoor);
+  G.waves = [];
+  if (native.length) G.waves.push({ dist: 0, groups: [{ door: null, types: native }] });
+  if (extra.length && doors.length) G.waves.push({ dist: 1, groups: [{ door: doors[Math.floor(Math.random() * doors.length)], types: extra }] });
+  else if (extra.length) G.waves.push({ dist: 0, groups: [{ door: null, types: extra }] });
+  G.waveIdx = -1;
+  G.phase = 'intro'; G.introT = 0.9;
+  G.screen = 'play';
 }
 
 /** 教學房：和正式進度無關的一間房，一步一步教拍子、B、點燈和抬棺（見 tutTick） */
@@ -503,6 +537,7 @@ function genLoot(room: Room) {
 function endCombat() {
   const run = G.run!;
   const room = cur();
+  if (G.mode !== 'tut') recRoom(saint().id, G.stat.time, G.stat.hurt, G.stat.coffinHurt, G.stat.kills);
   G.phase = 'prep'; G.prepAt = G.now;
   G.bullet = 0; G.projs = []; G.warn = [];
   if (!room.looted) { room.looted = true; genLoot(room); }
@@ -633,6 +668,9 @@ export const projNear = (b: Proj) => {
   return d < PRECISE.projDist && dx * b.vx + dy * b.vy > 0;
 };
 
+/** 機器人用：現在按 B 會不會算精準（不會動到子彈） */
+export const threatened = () => G.enemies.some(e => inWindow(e) && strikeHits(e, G.p.x, G.p.y, PLAYER.radius + 2)) || G.projs.some(projNear);
+
 /** 現在按 B 算不算精準：有敵人的預告走到最後一小段而且會打到玩家，或有子彈快打到 */
 function threatNow(): boolean {
   const p = G.p;
@@ -694,12 +732,14 @@ const B_KITS: Record<BKind, {
       for (const e of G.enemies) if (inWindow(e)) { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < nd) { nd = d; near = e; } }
       if (near) p.dir = snap8(near.x - p.x, near.y - p.y);
       const ux = DX[p.dir], uy = DY[p.dir];
+      let hits = 0;
       for (const e of G.enemies) {
         const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
         if (d > c.counterReach + bodyR(e.t)) continue;
         if (d > 8 && (dx * ux + dy * uy) / d < 0.2) continue;
-        killKind = GORE.counter; damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8); killKind = GORE.other;
+        killKind = GORE.counter; if (damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8)) hits++; killKind = GORE.other;
       }
+      recAtk(saint().id, 'counter', hits);
       addFx('slash', p.x + ux * 18, p.y + uy * 18, 0.18, 22, '#fff3c4', p.dir);
       sfx.heavy();
     },
@@ -828,11 +868,13 @@ function castMiracle() {
   G.run!.charge = 0;
   const p = G.p;
   p.st = 'idle'; p.step = 0; p.buf = 0;
+  let hits = 0;
   for (const e of G.enemies) {
     const d = Math.hypot(e.x - p.x, e.y - p.y) || 1;
-    killKind = GORE.miracle; damageEnemy(e, 3, (e.x - p.x) / d, (e.y - p.y) / d, 120, 1.5); killKind = GORE.other;
+    killKind = GORE.miracle; if (damageEnemy(e, 3, (e.x - p.x) / d, (e.y - p.y) / d, 120, 1.5)) hits++; killKind = GORE.other;
     if (e.hp > 0 && e.st !== 'hold' && e.st !== 'wait' && e.st !== 'spawn') { e.st = 'stun'; e.tm = 1.5; }
   }
+  recAtk(saint().id, 'miracle', hits);
   G.projs = [];
   G.flash = 0.3; G.hitstop = 0.15; G.shake = 0.3;
   addFx('ring', p.x, p.y, 0.5, 120, '#ffe9a8');
@@ -882,6 +924,7 @@ function applySwing(step: number, spin?: Swing) {
     if (d > reach + 4) return false;
     return inArc(sw, dx, dy, d);
   });
+  if (G.mode !== 'tut') recAtk(saint().id, (spin ? 'spin' : String(step)) as AtkK, hits);
   if (hits) { G.hitstop = step >= 3 ? 0.07 : 0.04; G.shake = Math.max(G.shake, step >= 3 ? 0.12 : 0.05); sfx.hit(); }
 }
 
@@ -1421,7 +1464,23 @@ function updateProjs(dt: number) {
 // ───────────── 階段流程 ─────────────
 
 function updateFlow(dt: number) {
-  if (G.phase === 'combat') addStat('time', dt);
+  if (G.phase === 'combat') {
+    addStat('time', dt);
+    // 統計：每 0.25 秒看一次敵人有多擠
+    if (G.mode !== 'tut' && Math.floor(G.stat.time / 0.25) !== Math.floor((G.stat.time - dt) / 0.25)) {
+      const p = G.p, live = G.enemies.filter(e => e.hp > 0 && e.st !== 'spawn');
+      if (live.length) {
+        const near = live.filter(e => Math.hypot(e.x - p.x, e.y - p.y) <= 32).length;
+        let nn: number | null = null;
+        if (live.length > 1) {
+          let s = 0;
+          for (const a of live) { let m = 1e9; for (const b of live) if (a !== b) m = Math.min(m, Math.hypot(a.x - b.x, a.y - b.y)); s += m; }
+          nn = s / live.length;
+        }
+        recSample(saint().id, near, nn);
+      }
+    }
+  }
   // 岩漿：腳下那一格是岩漿就持續受傷。擋不掉，但衝刺和無敵時間內不算
   {
     const p = G.p, run = G.run!;
@@ -1664,7 +1723,11 @@ function menuTick(dt: number) {
       G.screen = 'layout'; G.drag = null; G.sceneT = 0; sfx.cue();
     } else if (pm.sel === 3 && (a || (t === 3 && input.downX > view.W * 0.5))) {
       resetPositions(); sfx.light(); banner('按鈕位置已恢復預設');
-    } else if (pm.sel === 4 && (a || (t === 4 && input.downX > view.W * 0.5))) {
+    } else if (pm.sel === 4 && (a || step || (t === 4 && input.downX > view.W * 0.5))) {
+      settings.stats = !settings.stats; saveSettings(); sfx.cue();
+    } else if (pm.sel === 5 && (a || (t === 5 && input.downX > view.W * 0.5))) {
+      G.screen = 'stats'; G.sceneT = 0; G.statPage = SAINTS.findIndex(s => s.id === saint().id); sfx.cue();
+    } else if (pm.sel === 6 && (a || (t === 6 && input.downX > view.W * 0.5))) {
       setBeat(false); G.screen = 'title'; G.sceneT = 0; sfx.cue();
     }
   }
@@ -1703,6 +1766,7 @@ function pickNav(): number {
 // ───────────── 主更新 ─────────────
 
 export function update(dt: number) {
+  hooks.pre?.();
   const g = G;
   if (g.banner.t > 0) g.banner.t -= dt;
   if (g.flash > 0) g.flash -= dt;
@@ -1791,6 +1855,13 @@ export function update(dt: number) {
   if (g.screen === 'relics') { relicsTick(dt); return; }
   if (g.screen === 'pause') { menuTick(dt); return; }
   if (g.screen === 'layout') { layoutTick(); return; }
+  if (g.screen === 'stats') {
+    // 戰鬥統計：左右換聖徒，A 兩次清除，B 或選單鍵回去
+    if (g.nav === 0 || g.nav === 4) { g.statPage = (g.statPage + (g.nav === 0 ? 1 : SAINTS.length - 1)) % SAINTS.length; g.statClear = false; sfx.cue(); }
+    if (g.sceneT > 0.3 && input.aP) { if (g.statClear) { clearStats(); g.statClear = false; sfx.light(); banner('統計已清除'); } else { g.statClear = true; sfx.cue(); } }
+    if (g.sceneT > 0.3 && (input.bP || input.startP || input.selectP)) { g.statClear = false; g.screen = 'pause'; sfx.cue(); }
+    return;
+  }
   if (g.screen === 'map') {
     g.mapT += dt;
     if (g.mapPick && g.mapChoose && g.nav >= 0 && g.nav % 2 === 0) {

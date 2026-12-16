@@ -11,6 +11,7 @@ import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, rel
 import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
+import { statsBook, summary } from './stats';
 import { beat, BEAT, CHARTS, sink, sway, stretch, RHYTHM } from './beat';
 import { Dir4, desecration, carryRoutes, canFastTravel } from './map';
 
@@ -253,6 +254,7 @@ export function render(c: Ctx) {
 
   if (G.screen === 'pause') { drawMenu(c); drawControls(c); }
   else if (G.screen === 'layout') drawLayoutEdit(c);
+  else if (G.screen === 'stats') { drawStats(c); drawControls(c); }
   else if (G.screen === 'map') { drawMap(c); drawControls(c); } // 按鈕疊在上面，確認時看得到 A／B
   else if (G.screen === 'clear') {
     const st = G.stat;
@@ -880,6 +882,23 @@ function drawDying(c: Ctx) {
   c.globalAlpha = 1;
 }
 
+/** 戰鬥統計：一頁一位聖徒，左右換頁 */
+function drawStats(c: Ctx) {
+  const { W, H } = view;
+  rect(c, 0, 0, W, H, 'rgba(0,0,0,0.86)');
+  const sd = SAINTS[G.statPage] ?? SAINTS[0];
+  let y = viewport().y + 30;
+  text(c, '戰鬥統計', W / 2, y, 14, '#ffe9a8', 'center');
+  text(c, `◀ ${sd.name} ▶`, W / 2, y + 20, 11, sd.col, 'center');
+  y += 42;
+  const lines = summary(statsBook()[sd.id]);
+  if (!lines.length) text(c, '還沒有資料', W / 2, y, 10, '#8f897a', 'center');
+  for (const s of lines) { text(c, s, 12, y, 8, '#e8e2d2'); y += 13; }
+  y += 10;
+  text(c, settings.stats ? '記錄中（設定裡可以關）' : '目前沒有記錄（設定裡可以打開）', W / 2, y, 8, '#8f897a', 'center');
+  text(c, G.statClear ? '再按一次 A：清除全部統計' : 'A：清除　B：回去　截圖傳給 Claude 就可以', W / 2, y + 14, 8, G.statClear ? '#ff9b8a' : '#8f897a', 'center');
+}
+
 function overlay(c: Ctx, title: string, lines: string[], col = '#fff') {
   const { W, H } = view;
   rect(c, 0, 0, W, H, 'rgba(0,0,0,0.72)');
@@ -1225,7 +1244,7 @@ function drawMenu(c: Ctx) {
     text(c, hint, W / 2, end, 9, G.menu.confirm ? '#ff9b8a' : '#cfc9ba', 'center');
     end += 8;
   } else {
-    const labels = ['音量', '按鈕大小', '按鈕位置', '按鈕位置', ...(beat.on ? ['離開試作'] : [])];
+    const labels = ['音量', '按鈕大小', '按鈕位置', '按鈕位置', '戰鬥統計', '戰鬥統計', ...(beat.on ? ['離開'] : [])];
     for (let i = 0; i < labels.length; i++) {
       const y = g.rowY + i * g.rowH, on = i === pm.sel, my = y + (g.rowH - 3) / 2;
       rect(c, 10, y, W - 20, g.rowH - 3, on ? 'rgba(255,233,168,0.20)' : 'rgba(255,255,255,0.05)');
@@ -1240,7 +1259,7 @@ function drawMenu(c: Ctx) {
         text(c, v, (g.minusX + g.plusX) / 2, my, 11, '#ffe9a8', 'center');
       } else {
         rect(c, W - 100, my - 10, 86, 20, 'rgba(255,255,255,0.16)');
-        text(c, i === 2 ? '拖曳編輯' : i === 3 ? '恢復預設' : '回到標題', W - 57, my, 10, '#ffe9a8', 'center');
+        text(c, i === 2 ? '拖曳編輯' : i === 3 ? '恢復預設' : i === 4 ? (settings.stats ? '記錄中' : '關閉') : i === 5 ? '查看' : '回到標題', W - 57, my, 10, i === 4 && !settings.stats ? '#8f897a' : '#ffe9a8', 'center');
       }
     }
     end = g.rowY + labels.length * g.rowH + 8;

@@ -9,6 +9,7 @@ type Off = { x: number; y: number };
 export const settings = {
   btn: 1.3, // 按鈕大小倍率
   vol: 1,   // 音量 0～1
+  stats: true, // 記錄戰鬥統計（設定裡可以關）
   // 按鈕位置：相對於預設位置的位移（遊戲像素）
   pos: { pad: { x: 0, y: 0 }, A: { x: 0, y: 0 }, B: { x: 0, y: 0 } } as Record<BtnKey, Off>,
 };
@@ -19,6 +20,7 @@ try {
   const s = JSON.parse(localStorage.getItem(KEY) || 'null');
   if (s && typeof s.btn === 'number') settings.btn = clamp(s.btn, BTN_MIN, BTN_MAX);
   if (s && typeof s.vol === 'number') settings.vol = clamp(s.vol, 0, 1);
+  if (s && typeof s.stats === 'boolean') settings.stats = s.stats;
   for (const k of ['pad', 'A', 'B'] as BtnKey[]) {
     const o = s?.pos?.[k];
     if (o && Number.isFinite(o.x) && Number.isFinite(o.y)) settings.pos[k] = { x: o.x, y: o.y };
