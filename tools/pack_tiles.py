@@ -40,6 +40,7 @@ for name, a, im, anc in items:
     px, py = pos[name]; atlas.alpha_composite(im, (px, py))
     out[name] = {'r': [px, py, im.width, im.height], 'a': anc, 'f': a['footprint'], 'l': a['layer'],
                  't': a.get('tile'), 'm': a['mask']}
+    if 'placement' in a: out[name]['p'] = a['placement']; out[name]['tier'] = a.get('tier', 'both')
 (root / 'public/tiles').mkdir(parents=True, exist_ok=True)
 atlas.save(root / 'public/tiles/atlas.png', optimize=True)
 (root / 'src/tiles.json').write_text(json.dumps(out, separators=(',', ':')), encoding='utf8')

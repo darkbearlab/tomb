@@ -245,7 +245,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     const near = (x: number, y: number, t: [number, number], r: number) => Math.abs(x - t[0]) <= r && Math.abs(y - t[1]) <= r;
     const W2 = rw / TILE / 2, H2 = rh / TILE / 2;
     drawGround(c, room, rw, rh, (x, y) => !near(x, y, [room.cx, room.cy], 1) && !room.lamps.some(t => near(x, y, t, 0))
-      && !(room.font && near(x, y, room.fontAt, 0)) && Math.abs(x + 0.5 - W2) > 1.5 && Math.abs(y + 0.5 - H2) > 1.5);
+      && !(room.font && near(x, y, room.fontAt, 0)) && Math.abs(x + 0.5 - W2) > 1.5 && Math.abs(y + 0.5 - H2) > 1.5, desK());
   } else rect(c, 0, 0, rw, rh, room.lit ? '#4a4233' : '#2a2733');
   // 還沒放滿時，已經放了蠟燭的點先照亮周圍一圈（gx、gy 是牆內座標）
   const glow = room.lamps.filter((_, i) => room.lampOn[i]);

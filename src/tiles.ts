@@ -7,7 +7,7 @@ import { T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID } from './layout';
 import type { Room, Dir4 } from './map';
 
 type Ctx = CanvasRenderingContext2D;
-interface Spr { r: [number, number, number, number]; a: [number, number]; f: [number, number]; l: string; t: string | null; m: number | null }
+interface Spr { r: [number, number, number, number]; a: [number, number]; f: [number, number]; l: string; t: string | null; m: number | null; p?: string; tier?: string }
 const S = CAT as unknown as Record<string, Spr>;
 
 const img = new Image();
@@ -29,15 +29,9 @@ export function spr(c: Ctx, name: string, x: number, y: number) {
   const [sx, sy, w, h] = s.r;
   c.drawImage(img, sx, sy, w, h, Math.round(x - s.a[0]), Math.round(y - s.a[1]), w, h);
 }
-/** 只畫零件的一段（sx0..sx1 × sy0..sy1，以零件自己的座標），放到 (dx, dy, dw, dh) */
-function part(c: Ctx, s: Spr, x0: number, y0: number, x1: number, y1: number, dx: number, dy: number, dw: number, dh: number) {
-  if (x1 <= x0 || y1 <= y0) return;
-  c.drawImage(img, s.r[0] + x0, s.r[1] + y0, x1 - x0, y1 - y0, dx, dy, dw, dh);
-}
-
 // ───────── 靜態的地面和牆：每間房算一次，畫進離屏畫布 ─────────
 
-const PAD = 16; // 北牆的牆頂會往上凸出房間外
+const PAD = 32; // 北牆是高牆（2.25 公尺），牆頂會往上凸出房間外約 26 px
 interface Cache { key: string; ground: HTMLCanvasElement; walls: HTMLCanvasElement }
 let cache: Cache | null = null;
 
@@ -68,7 +62,6 @@ function mask(rows: string[], x: number, y: number, types: string) {
 }
 const FAMILY: Record<string, string> = { [T_PIT]: T_PIT, [T_LAVA]: T_LAVA, [T_VOID]: T_VOID };
 const FLOORS = ['intact', 'intact', 'intact', 'intact', 'knees', 'knees', 'damp', 'worn', 'fissure', 'tallow'];
-const DECALS = ['bones', 'skulls', 'offerings', 'votives', 'chain', 'rubble', 'shards', 'slab', 'tallow', 'wax'];
 
 /** 固定的亂數：同一間房每次畫都一樣 */
 const hash = (a: number, b: number, c: number) => {
@@ -77,57 +70,87 @@ const hash = (a: number, b: number, c: number) => {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
 
-function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) => boolean): Cache {
-  const w = rw / TILE, h = rh / TILE, rows = fullRows(room, w, h);
+/** 依擺放規則和褻瀆分級挑零件（tier 是 both 的兩邊都能用） */
+const byPlace = (p: string, defiled: boolean) =>
+  Object.keys(S).filter(k => S[k].p === p && (S[k].tier === 'both' || (S[k].tier === 'defiled') === defiled));
+/** 北牆的壁面：每種一個名字（不含 _intact／_defiled）和寬幾格 */
+const FACES = Object.keys(S).filter(k => S[k].p === 'north_face' && S[k].tier === 'intact').map(k => ({ base: k.replace(/_intact$/, ''), w: S[k].f[0] }));
+const pick = <T>(list: T[], r: number) => list[Math.min(list.length - 1, Math.floor(r * list.length))];
+
+/** des：0～1，越高越多地方是被褻瀆過的版本 */
+function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) => boolean, des: number): Cache {
+  const w = rw / TILE, h = rh / TILE, rows = fullRows(room, w, h), id = room.id;
   const mk = () => { const cv = document.createElement('canvas'); cv.width = rw; cv.height = rh + PAD; return cv; };
   const ground = mk(), walls = mk();
   const g = ground.getContext('2d')!, k = walls.getContext('2d')!;
   g.imageSmoothingEnabled = k.imageSmoothingEnabled = false;
   g.translate(0, PAD); k.translate(0, PAD);
-  const objs: [number, number, string][] = [];
+  const bad = (x: number, y: number, salt: number) => hash(id + salt, x, y) < des;
+  const inner = (x: number, y: number) => x > 0 && y > 0 && x < w - 1 && y < h - 1;
+  // [x, y, 名字, 同一列裡的先後, 錨點 x]
+  const objs: [number, number, string, number, number][] = [];
+  const nd = !!room.doors.n, mx = w / 2;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const ch = rows[y][x], bx = x * TILE + TILE / 2, by = (y + 1) * TILE;
     const fam = FAMILY[ch];
     if (fam) { spr(g, byMask.get(fam + mask(rows, x, y, fam)) ?? 'floor_intact_base', bx, by); continue; }
-    spr(g, `floor_${FLOORS[Math.floor(hash(room.id, x, y) * FLOORS.length)]}_base`, bx, by);
-    if (ch === T_WALL) objs.push([x, y, byMask.get(T_WALL + mask(rows, x, y, T_WALL + 'D')) ?? 'wall_single_000']);
-    else if (ch === T_BREAK) objs.push([x, y, 'break_wall_intact']);
-    else if (ch === T_FLOOR && keep(x, y) && hash(room.id + 99, x, y) < 0.07)
-      spr(g, `decal_${DECALS[Math.floor(hash(room.id + 7, x, y) * DECALS.length)]}_base`, bx, by);
+    spr(g, `floor_${FLOORS[Math.floor(hash(id, x, y) * FLOORS.length)]}_base`, bx, by);
+    if (ch === T_WALL) {
+      // 北邊是高牆；東西牆在第 1 列往下降回一般高度
+      let n: string;
+      if (y === 0) n = x === 0 ? 'north_cornerW' : x === w - 1 ? 'north_cornerE' : nd && x === mx - 2 ? 'north_endE' : nd && x === mx + 1 ? 'north_endW' : 'north_run';
+      else if (y === 1 && x === 0) n = 'north_stepW';
+      else if (y === 1 && x === w - 1) n = 'north_stepE';
+      else {
+        const m = mask(rows, x, y, T_WALL + 'D');
+        n = byMask.get(T_WALL + m) ?? 'wall_single_000';
+        // 室內的橫牆，南邊空著的話，偶爾在牆面加一個小壁龕或裂縫
+        if (inner(x, y) && m === 10 && rows[y + 1]?.[x] === T_FLOOR && hash(id + 13, x, y) < 0.3)
+          objs.push([x, y, bad(x, y, 14) ? 'low_crack_face' : 'low_niche_face', 1, bx]);
+      }
+      objs.push([x, y, n, 0, bx]);
+    } else if (ch === T_BREAK) objs.push([x, y, 'break_wall_intact', 0, bx]);
+    else if (ch === T_FLOOR && inner(x, y) && keep(x, y)) {
+      // 雜物只沿著牆腳和柱腳，地板中間保持乾淨
+      const wallN = rows[y - 1]?.[x] === T_WALL;
+      const pillar = ([[0, -1], [1, 0], [0, 1], [-1, 0]] as const).some(([dx, dy]) => inner(x + dx, y + dy) && rows[y + dy][x + dx] === T_WALL);
+      if (wallN && hash(id + 3, x, y) < 0.3) spr(g, pick(byPlace('wall_foot', bad(x, y, 5)), hash(id + 4, x, y)), bx, by);
+      else if (pillar && hash(id + 6, x, y) < 0.22) spr(g, pick(byPlace('pillar_foot', bad(x, y, 8)), hash(id + 9, x, y)), bx, by);
+    }
   }
-  // 牆由北往南畫，南邊的牆頂才會蓋在北邊的上面
-  objs.sort((a, b) => a[1] - b[1]);
-  for (const [x, y, n] of objs) spr(k, n, x * TILE + TILE / 2, (y + 1) * TILE);
+  // 北牆的壁面：在門以外的直段由左往右排，偶爾留白；祭壇屏最多一面
+  let x = 1, reredos = false;
+  while (x < w - 1) {
+    if (rows[0][x] === 'D' || hash(id + 21, x, 0) < 0.2) { x++; continue; }
+    let span = 0;
+    while (x + span < w - 1 && rows[0][x + span] !== 'D') span++;
+    const fit = FACES.filter(f => f.w <= span && (f.base !== 'face_reredos' || !reredos));
+    if (!fit.length) { x++; continue; }
+    const f = pick(fit, hash(id + 22, x, 0));
+    if (f.base === 'face_reredos') reredos = true;
+    objs.push([x, 0, `${f.base}_${bad(x, 0, 23) ? 'defiled' : 'intact'}`, 1, x * TILE + f.w * TILE / 2]);
+    x += f.w;
+  }
+  // 由北往南畫，南邊的牆頂才會蓋在北邊的上面；同一列先畫牆再畫壁面
+  objs.sort((a, b) => a[1] - b[1] || a[3] - b[3]);
+  for (const [, y, n, , ax] of objs) spr(k, n, ax, (y + 1) * TILE);
   return { key: '', ground, walls };
 }
 
-/** 畫地面（地板、坑、焦地、虛空、地上的雜物）。keep(x, y)：這格可以放雜物嗎 */
-export function drawGround(c: Ctx, room: Room, rw: number, rh: number, keep: (x: number, y: number) => boolean) {
-  const key = room.id + '|' + rw + '|' + room.grid.join('') + Object.keys(room.doors).join('');
-  if (!cache || cache.key !== key) { cache = build(room, rw, rh, keep); cache.key = key; }
+/** 畫地面（地板、坑、焦地、虛空、牆腳的雜物）。keep(x, y)：這格可以放雜物嗎；des：褻瀆程度 0～1 */
+export function drawGround(c: Ctx, room: Room, rw: number, rh: number, keep: (x: number, y: number) => boolean, des: number) {
+  const lv = Math.round(des * 4) / 4; // 分成幾段，褻瀆變了才重畫
+  const key = room.id + '|' + rw + '|' + lv + '|' + room.grid.join('') + Object.keys(room.doors).join('');
+  if (!cache || cache.key !== key) { cache = build(room, rw, rh, keep, lv * 0.85); cache.key = key; }
   c.drawImage(cache.ground, 0, -PAD);
 }
-/** 畫牆和可破壞的牆（要在 drawGround 之後、同一間房） */
+/** 畫牆、可破壞的牆和北牆的壁面（要在 drawGround 之後、同一間房） */
 export function drawWalls(c: Ctx) { if (cache) c.drawImage(cache.walls, 0, -PAD); }
 
-/** 門：零件只有一格寬，遊戲的門是兩格，所以把中段拉長（左右或上下的門柱不變形） */
+/** 門：兩格寬的零件，錨點是兩格合起來的底邊正中 */
 export function drawDoor(c: Ctx, d: Dir4, open: boolean, rw: number, rh: number) {
-  const name = `door_${d.toUpperCase()}_${open ? 'open' : 'sealed'}`, s = S[name];
+  const name = `wide_${d.toUpperCase()}_${open ? 'open' : 'sealed'}`, s = S[name];
   if (!s) return;
-  const w = rw / TILE, h = rh / TILE, cells = doorCells(d, w, h);
-  const [, , sw, sh] = s.r, ax = s.a[0], ay = s.a[1];
-  const [x0, y0] = cells[0];
-  if (d === 'n' || d === 's') {
-    // 左半、拉長的中間一條、右半
-    const dx = x0 * TILE + TILE / 2 - ax, dy = (y0 + 1) * TILE - ay, half = ax;
-    part(c, s, 0, 0, half, sh, dx, dy, half, sh);
-    part(c, s, half - 1, 0, half + 1, sh, dx + half, dy, TILE, sh);
-    part(c, s, half, 0, sw, sh, dx + half + TILE, dy, sw - half, sh);
-  } else {
-    // 上半、拉長的中間一條、下半（上下是南北向的深度）
-    const dx = x0 * TILE + TILE / 2 - ax, dy = (y0 + 2) * TILE - ay, mid = ay - TILE / 2;
-    part(c, s, 0, 0, sw, mid, dx, dy - TILE, sw, mid);
-    part(c, s, 0, mid - 1, sw, mid + 1, dx, dy - TILE + mid, sw, TILE);
-    part(c, s, 0, mid, sw, sh, dx, dy + mid, sw, sh - mid);
-  }
+  const [x0, y0] = doorCells(d, rw / TILE, rh / TILE)[0];
+  spr(c, name, x0 * TILE + s.f[0] * TILE / 2, (y0 + s.f[1]) * TILE);
 }
