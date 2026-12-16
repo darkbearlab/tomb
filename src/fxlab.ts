@@ -48,10 +48,14 @@ const floor = document.createElement('canvas'); floor.width = W; floor.height = 
 }
 
 // ───── 狀態 ─────
-type Death = 'fade' | 'burst' | 'sink' | 'ash';
-const DEATHS: [Death, string][] = [['fade', '消散（往上飄散）'], ['burst', '噴濺（碎成像素灑一地）'], ['sink', '震動下沉（沉進地板）'], ['ash', '化灰（變黑崩落，被風吹走）']];
+type Death = 'fade' | 'burst' | 'sink' | 'ash' | 'gore';
+const DEATHS: [Death, string][] = [['fade', '消散（往上飄散）'], ['burst', '噴濺（碎成像素灑一地）'], ['sink', '震動下沉（沉進地板）'], ['ash', '化灰（變黑崩落，被風吹走）'], ['gore', '腰斬（斷成兩截、肉塊拖著血飛出）']];
 interface P { x: number; y: number; vx: number; vy: number; r: number; g: number; b: number; a: number; t0: number; gy: number; land?: boolean; ember?: boolean; ry: number }
-interface Enemy { x: number; y: number; right: boolean; ph: number; dead: null | { k: Death; t: number; f: Frame; parts: P[] } }
+interface Enemy { x: number; y: number; right: boolean; ph: number; dead: null | { k: Death; t: number; f: Frame; parts: P[]; gore?: Gore } }
+/** 腰斬用：斷開的兩截（像素相對於轉軸）、飛出去的肉塊 */
+interface Bit { x: number; y: number; r: number; g: number; b: number; t0: number; off?: boolean }
+interface Piece { bits: Bit[]; x: number; y: number; vx: number; vy: number; ang: number; va: number; gy: number; land: boolean; fly: boolean; trail: number }
+interface Gore { half: Piece[]; chunks: Piece[]; dir: number }
 const homes: [number, number, boolean][] = [[36, 50, true], [130, 46, false], [58, 96, true], [114, 98, false], [26, 84, true]];
 const enemies: Enemy[] = homes.map(([x, y, r], i) => ({ x, y, right: r, ph: i * 0.37, dead: null }));
 const light = { x: 84, y: 66 };
@@ -71,6 +75,7 @@ function kill(e: Enemy, k: Death) {
     return q;
   });
   e.dead = { k, t: 0, f, parts };
+  if (k === 'gore') e.dead.gore = mkGore(e, f, fromLeft), e.dead.parts = [];
 }
 
 // ───── 繪圖 ─────
@@ -155,10 +160,87 @@ function drawDead(e: Enemy, dt: number) {
   c.globalAlpha = 1;
 }
 
+
+const BLOOD = () => { const v = rand(0.55, 1); return [150 * v + 20, 14 * v, 18 * v]; };
+function blood(D: { parts: P[] }, x: number, y: number, vx: number, vy: number, gy: number) {
+  const [r, g, b] = BLOOD(); D.parts.push({ x, y, vx, vy, r, g, b, a: 1, t0: 0, gy, ry: 0 });
+}
+function mkGore(e: Enemy, f: Frame, dir: number): Gore {
+  const h = -f.top, cut = Math.round(f.top + h * 0.5); // 從身體中間（腰）斷開
+  const sx = e.right ? 1 : -1;
+  const up: Bit[] = [], lo: Bit[] = [];
+  for (const p of f.px) {
+    const d = Math.abs(p.y - cut) / h; // 離斷口越近越早瓦解
+    const b: Bit = { x: p.x * sx, y: p.y - cut, r: p.r, g: p.g, b: p.b, t0: 0.12 + d * 2.2 + rand(0, 0.25) };
+    (p.y < cut ? up : lo).push(b);
+  }
+  const half: Piece[] = [
+    { bits: up, x: e.x, y: e.y + cut, vx: dir * rand(28, 42), vy: -rand(55, 75), ang: 0, va: dir * rand(7, 10), gy: e.y + rand(-2, 3), land: false, fly: true, trail: 0 },
+    { bits: lo.map(b => ({ ...b, y: b.y + cut })), x: e.x, y: e.y, vx: 0, vy: 0, ang: 0, va: 0, gy: e.y, land: true, fly: false, trail: 0 }, // 下半身：轉軸在腳底
+  ];
+  // 飛出去的肉塊：從身上隨便抓幾個顏色排成一小條
+  const chunks: Piece[] = [];
+  for (let i = 0; i < 5; i++) {
+    const len = 2 + Math.floor(rand(0, 4)), wid = Math.random() < 0.5 ? 1 : 2, bits: Bit[] = [];
+    for (let a = 0; a < len; a++) for (let w = 0; w < wid; w++) { const s = f.px[Math.floor(rand(0, f.px.length))]; bits.push({ x: a - len / 2, y: w, r: s.r, g: s.g, b: s.b, t0: 99 }); }
+    const ang = -Math.PI / 2 + dir * rand(0.2, 1.3) + rand(-0.5, 0.5), sp = rand(40, 85);
+    chunks.push({ bits, x: e.x, y: e.y + cut, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, ang: rand(0, 6), va: rand(-18, 18), gy: e.y + rand(-6, 10), land: false, fly: true, trail: 0 });
+  }
+  return { half, chunks, dir };
+}
+function drawPiece(p: Piece, t: number, D: { parts: P[] }, dissolve: boolean, dt: number) {
+  const ca = Math.cos(p.ang), sa = Math.sin(p.ang);
+  for (const b of p.bits) {
+    if (b.off) continue;
+    const wx = p.x + ca * b.x - sa * b.y, wy = p.y + sa * b.x + ca * b.y;
+    if (dissolve && t > b.t0) { // 瓦解：這一顆變成血滴掉下去
+      b.off = true;
+      if (Math.random() < 0.6) blood(D, wx, wy, rand(-15, 15) + p.vx * 0.3, rand(-25, 5), p.gy + rand(-2, 3));
+      continue;
+    }
+    px1(wx, wy, b.r, b.g, b.b, 1);
+  }
+  if (p.fly && !p.land) {
+    p.vy += 260 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.ang += p.va * dt;
+    p.trail -= dt; if (p.trail <= 0) { p.trail = 0.015; blood(D, p.x, p.y, p.vx * 0.1, p.vy * 0.1, p.gy + rand(-1, 2)); } // 拖著血
+    if (p.y >= p.gy && p.vy > 0) { if (p.vy > 70) { p.vy *= -0.25; p.vx *= 0.5; p.va *= 0.4; } else { p.land = true; p.y = p.gy; } }
+  } else if (p.fly) { p.vx *= Math.pow(0.02, dt); p.x += p.vx * dt; } // 落地後滑一小段
+}
+function drawGore(e: Enemy, dt: number) {
+  const D = e.dead!, G = D.gore!, t = D.t, f = D.f;
+  if (t < 0.06) { sprite(f.white, e.x, e.y, e.right); return; }
+  if (t - dt < 0.06) { // 斷開的瞬間：從腰噴一大把血
+    const cy = G.half[0].y;
+    for (let i = 0; i < 70; i++) { const a = -Math.PI / 2 + G.dir * rand(0.3, 1.5) + rand(-0.5, 0.5), sp = rand(15, 75); blood(D, e.x, cy, Math.cos(a) * sp, Math.sin(a) * sp, e.y + rand(-5, 9)); }
+  }
+  // 血滴和地上的血跡（畫在最底下）
+  for (const p of D.parts) {
+    if (!p.land) { p.vy += 240 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.y >= p.gy && p.vy > 0) { p.y = p.gy; p.land = true; p.t0 = t; } }
+    const age = p.land ? t - p.t0 : 0, a = t < 3 ? 1 : Math.max(0, 1 - (t - 3) / 1.5);
+    const dk = Math.min(1, age / 1.5) * 0.45;
+    px1(p.x, p.y, p.r * (1 - dk), p.g, p.b, a);
+    if (p.land && age < 0.05) px1(p.x + 1, p.y, p.r * 0.8, p.g, p.b, a * 0.8); // 落地濺開一點
+  }
+  c.globalAlpha = 1;
+  // 下半身：愣一下才往後倒
+  const lo = G.half[1], k = Math.min(1, Math.max(0, (t - 0.35) / 0.35));
+  lo.ang = -G.dir * k * k * 1.45;
+  drawPiece(lo, t, D, true, dt);
+  drawPiece(G.half[0], t, D, true, dt);
+  for (const ch of G.chunks) drawPiece(ch, t, D, false, dt);
+  c.globalAlpha = 1;
+}
+
 function frame(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000) * (slow ? 0.25 : 1); last = now; T += dt;
+  const dt = Math.min(0.05, (now - last) / 1000) * (slow ? 0.25 : 1); last = now;
+  draw(dt); requestAnimationFrame(frame);
+}
+// 測試用：在主控台 __adv(秒) 可以不靠畫面更新直接推進時間
+(window as any).__adv = (sec: number) => { for (let i = 0; i < sec * 60; i++) draw(1 / 60); };
+function draw(dt: number) {
+  T += dt;
   c.globalAlpha = 1; c.drawImage(floor, 0, 0);
-  if (!ready) return requestAnimationFrame(frame);
+  if (!ready) return;
   // 光源（假裝是聖棺的燭光）
   const g = c.createRadialGradient(light.x, light.y, 4, light.x, light.y, 90);
   g.addColorStop(0, 'rgba(255,200,120,0.28)'); g.addColorStop(1, 'rgba(0,0,0,0.45)');
@@ -167,11 +249,10 @@ function frame(now: number) {
   c.fillStyle = '#ffcf5a'; c.fillRect(light.x - 1, light.y - 13 + (Math.sin(T * 9) > 0 ? 0 : 1), 2, 3);
   // 由上往下畫，比較近的蓋住比較遠的
   for (const e of [...enemies].sort((a, b) => a.y - b.y)) {
-    if (e.dead) { drawDead(e, dt); continue; }
+    if (e.dead) { if (e.dead.k === 'gore') { e.dead.t += dt; shadow(e, e.dead.f, Math.max(0, 1 - e.dead.t / 0.3)); drawGore(e, dt); } else drawDead(e, dt); continue; }
     const fi = Math.floor((T + e.ph) / 0.15) % 4, f = frames[0][fi];
     shadow(e, f); c.globalAlpha = 1; sprite(f.img, e.x, e.y, e.right);
   }
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
