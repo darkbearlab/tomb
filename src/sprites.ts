@@ -51,9 +51,19 @@ export const hasSprite = (t: string) => !!sheets[t]?.ok;
 export const frameOf = (t: string, row: string, f: number): Frame | null => sheets[t]?.ok ? sheets[t].frames[ROWS[t][row]]?.[f] ?? null : null;
 
 /** 現在該畫哪一格：走路循環；預告先站好、後段舉刀；打下去後停在揮出那格，再收回（1-4-3-4-1） */
+/** 攻擊動畫怎麼播：wind 是預告的進度（0～1）到了就換哪一格，rec 是出手後過了幾秒換哪一格。
+ *  預設四格：1 站好 → 4 舉起 → 3 揮出（停一下）→ 4 → 1。格子編號從 0 算 */
+interface Plan { wind: [number, number][]; rec: [number, number][] }
+const PLAN4: Plan = { wind: [[0, 0], [0.4, 3]], rec: [[0, 2], [0.36, 3], [0.48, 0]] };
+const PLANS: Record<string, Plan> = {
+  // 褻瀆者五格：站好 → 往後扛 → 高舉（等到出手）→ 砸地（停住）→ 拉回來 → 站好
+  defiler: { wind: [[0, 0], [0.3, 1], [0.65, 2]], rec: [[0, 3], [0.45, 4], [0.95, 0]] },
+};
+const at = (steps: [number, number][], v: number) => { let f = steps[0][1]; for (const [k, n] of steps) if (v >= k) f = n; return f; };
 export function animOf(e: Enemy, d: { wind: number; rec: number }): [string, number] {
-  if (e.st === 'windup') return ['attack', 1 - e.tm / (e.wd ?? d.wind) < 0.4 ? 0 : 3];
-  if (e.st === 'recover') { const el = d.rec - e.tm; return ['attack', el < 0.36 ? 2 : el < 0.48 ? 3 : 0]; }
+  const P = PLANS[e.t] ?? PLAN4;
+  if (e.st === 'windup') return ['attack', at(P.wind, 1 - e.tm / (e.wd ?? d.wind))];
+  if (e.st === 'recover') return ['attack', at(P.rec, d.rec - e.tm)];
   if (e.st === 'stun') return ['attack', 0];
   return ['walk', Math.floor(performance.now() / 150) % 4];
 }
