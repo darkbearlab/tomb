@@ -4,7 +4,7 @@ type Ctx = CanvasRenderingContext2D;
 
 export const CELL = 32, FOOT = 30;
 const R2 = { walk: 0, attack: 1 };
-const ROWS: Record<string, Record<string, number>> = { grunt: R2, spitter: R2, bomber: R2, bat: R2 };
+const ROWS: Record<string, Record<string, number>> = Object.fromEntries(['grunt', 'defiler', 'spitter', 'bat', 'bomber', 'fouler', 'charger', 'basher', 'hooker', 'nest', 'barrager', 'turret'].map(t => [t, R2]));
 const off = new URLSearchParams(location.search).has('blocks');
 
 /** 一格拆好的資料：死亡特效要每顆像素，影子要腳邊收窄的黑色剪影 */
