@@ -516,7 +516,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       else if (e.st === 'recover') { const el = d.rec - e.tm; f = el < 0.36 ? 2 : el < 0.48 ? 3 : 0; }
       else if (e.st !== 'stun') { row = 'walk'; f = Math.floor(performance.now() / 150) % 4; }
       if (e.st === 'stun') c.globalAlpha = 0.7;
-      drawSprite(c, e.t, row, f, e.x, e.y + d.r, faceRight(e, DX8[e.dir]), e.flash > 0);
+      drawSprite(c, e.t, row, f, e.x, e.y + d.r, faceRight(e, DX8[row === 'walk' && e.md >= 0 ? e.md : e.dir]), e.flash > 0);
       c.globalAlpha = 1;
     } else if (d.fly) {
       // 會飛的：身體小一點、浮在空中，兩側有拍動的翅膀，地上有影子
