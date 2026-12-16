@@ -277,10 +277,20 @@ function drawGore(e: Enemy, dt: number) {
   // 血滴和地上的血跡（畫在最底下）
   drawBlood(D, t, dt);
   c.globalAlpha = 1;
-  // 下半身：愣一下才往後倒
-  const lo = G.half[1], k = Math.min(1, Math.max(0, (t - 0.08) / 0.4)); // 斷開後馬上開始往下壓
-  lo.ang = G.dir * k * k * 1.3; lo.sq = k * k * 0.45; // 往上半身飛走的方向倒，同時稍微壓扁
-  drawPiece(lo, t, D, true, dt);
+  // 下半身：和「垮掉」一樣一排排塌下去，往上半身飛走的方向滑；同時從斷口瓦解成血
+  const lo = G.half[1];
+  let hl = 1; for (const b of lo.bits) hl = Math.max(hl, -b.y);
+  for (const b of lo.bits) {
+    if (b.off) continue;
+    const hy = -b.y, ry = hy / hl, row = Math.round(b.y);
+    const jit = Math.sin(row * 12.9898 + e.x) * 0.5 + 0.5;
+    const u = Math.min(1, Math.max(0, (t - 0.08 - jit * 0.03) / (0.28 + ry * 0.15)));
+    const off = Math.sin(Math.floor(row / 2) * 78.233 + e.y) * 0.5 * 3.2 * u;
+    const x = lo.x + b.x * (1 + 0.25 * (1 - ry) * u) + G.dir * Math.pow(ry, 1.3) * 8 * (1 - (1 - u) * (1 - u)) + off;
+    const y = lo.y + b.y + hy * 0.7 * u * u;
+    if (t > b.t0) { b.off = true; if (Math.random() < 0.6) blood(D, x, y, rand(-15, 15), rand(-25, 5), lo.gy + rand(-2, 3)); continue; }
+    px1(x, y, b.r, b.g, b.b, 1);
+  }
   drawPiece(G.half[0], t, D, true, dt);
   for (const ch of G.chunks) drawPiece(ch, t, D, false, dt);
   c.globalAlpha = 1;
