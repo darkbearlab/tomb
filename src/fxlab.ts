@@ -8,7 +8,7 @@ c.imageSmoothingEnabled = false;
 
 // ───── 素材：每一格的像素、黑色剪影、白色剪影 ─────
 interface Px { x: number; y: number; r: number; g: number; b: number }
-interface Frame { px: Px[]; black: HTMLCanvasElement; white: HTMLCanvasElement; img: HTMLCanvasElement; top: number }
+interface Frame { px: Px[]; black: HTMLCanvasElement; white: HTMLCanvasElement; img: HTMLCanvasElement; top: number; taper: HTMLCanvasElement }
 const frames: Frame[][] = []; // [row][frame]
 const sheet = new Image();
 let ready = false;
@@ -26,7 +26,10 @@ sheet.onload = () => {
         px.push({ x: i % CELL - CELL / 2, y: py - FOOT, r: d[i * 4], g: d[i * 4 + 1], b: d[i * 4 + 2] });
       }
       const tint = (col: string) => { const k = mk(), y = k.getContext('2d')!; y.drawImage(img, 0, 0); y.globalCompositeOperation = 'source-in'; y.fillStyle = col; y.fillRect(0, 0, CELL, CELL); return k; };
-      frames[r].push({ px, img, black: tint('#000'), white: tint('#fff'), top: top - FOOT });
+      // 影子用：腳邊細、往上漸漸恢復原寬（離腳 12 px 以上就是原寬）
+      const black = tint('#000'), taper = mk(), tx = taper.getContext('2d')!;
+      for (let y = 0; y < CELL; y++) { const w = 0.5 + 0.5 * Math.min(1, Math.max(0, FOOT - y) / 12); tx.drawImage(black, 0, y, CELL, 1, CELL / 2 * (1 - w), y, CELL * w, 1); }
+      frames[r].push({ px, img, black, white: tint('#fff'), top: top - FOOT, taper });
     }
   }
   ready = true;
@@ -48,10 +51,10 @@ const floor = document.createElement('canvas'); floor.width = W; floor.height = 
 }
 
 // ───── 狀態 ─────
-type Death = 'fade' | 'burst' | 'sink' | 'ash' | 'gore';
-const DEATHS: [Death, string][] = [['fade', '消散（往上飄散）'], ['burst', '噴濺（碎成像素灑一地）'], ['sink', '震動下沉（沉進地板）'], ['ash', '化灰（變黑崩落，被風吹走）'], ['gore', '腰斬（上半身平飛、兩截壓扁、肉塊拖著血）']];
-interface P { x: number; y: number; vx: number; vy: number; r: number; g: number; b: number; a: number; t0: number; gy: number; land?: boolean; ember?: boolean; ry: number }
-interface Enemy { x: number; y: number; right: boolean; ph: number; dead: null | { k: Death; t: number; f: Frame; parts: P[]; gore?: Gore } }
+type Death = 'fade' | 'burst' | 'sink' | 'ash' | 'gore' | 'slump';
+const DEATHS: [Death, string][] = [['fade', '消散（往上飄散）'], ['burst', '噴濺（碎成像素灑一地）'], ['sink', '震動下沉（沉進地板）'], ['ash', '化灰（變黑崩落，被風吹走）'], ['gore', '腰斬（上半身平飛、兩截壓扁、肉塊拖著血）'], ['slump', '垮掉（含蓄：癱成一堆、底下滲出血）']];
+interface P { x: number; y: number; vx: number; vy: number; r: number; g: number; b: number; a: number; t0: number; gy: number; land?: boolean; ember?: boolean; ry: number; s?: number; tr?: number; tx?: number; ty?: number; x0?: number; y0?: number }
+interface Enemy { x: number; y: number; right: boolean; ph: number; dead: null | { k: Death; t: number; f: Frame; parts: P[]; bl: P[]; gore?: Gore } }
 /** 腰斬用：斷開的兩截（像素相對於轉軸）、飛出去的肉塊 */
 interface Bit { x: number; y: number; r: number; g: number; b: number; t0: number; off?: boolean }
 interface Piece { bits: Bit[]; x: number; y: number; vx: number; vy: number; ang: number; va: number; gy: number; land: boolean; fly: boolean; trail: number; sq?: number; lt?: number }
@@ -62,19 +65,36 @@ const light = { x: 84, y: 66 };
 let shadowMode: 'sprite' | 'old' | 'none' = 'sprite', death: Death = 'fade', slow = false, last = performance.now(), T = 0;
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
+// 敵人資料：接進遊戲時放進 EDEF（例如 grunt: { ..., blood: '#8c1218' }），每種敵人可以有自己的血色
+const DEF: Record<string, { blood: string }> = { grunt: { blood: '#8c1218' } };
+const hex = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 function kill(e: Enemy, k: Death) {
   if (e.dead) return;
   const fi = Math.floor((T + e.ph) / 0.15) % 4, f = frames[0][fi];
   const fromLeft = light.x < e.x ? 1 : -1; // 假裝攻擊從光源那一側打過來
   const top = f.top, h = -top;
-  const parts: P[] = f.px.map(p => {
+  let src = f.px;
+  if (k === 'burst') { // 噴濺：2×2 一塊，碎片大一點才濺得起來
+    const m = new Map<string, Px>();
+    for (const p of f.px) { const key = `${Math.floor(p.x / 2)},${Math.floor(p.y / 2)}`; if (!m.has(key)) m.set(key, { ...p, x: Math.floor(p.x / 2) * 2, y: Math.floor(p.y / 2) * 2 }); }
+    src = [...m.values()];
+  }
+  const parts: P[] = src.map(p => {
     const q: P = { x: e.x + p.x, y: e.y + p.y, vx: 0, vy: 0, r: p.r, g: p.g, b: p.b, a: 1, t0: 0, gy: e.y + rand(-3, 4), ry: (p.y - top) / h };
     if (k === 'fade') q.t0 = 0.12 + q.ry * 0.55 + rand(0, 0.12);
-    if (k === 'burst') { const a = Math.atan2(p.y + h / 2, p.x) ; const sp = rand(40, 130); q.vx = Math.cos(a) * sp * 0.8 + fromLeft * rand(25, 80); q.vy = Math.sin(a) * sp * 0.5 - rand(40, 110); q.t0 = 0.07; }
+    if (k === 'burst') { const a = Math.atan2(p.y + h / 2, p.x) ; const sp = rand(25, 80); q.vx = Math.cos(a) * sp * 0.8 + fromLeft * rand(12, 50); q.vy = Math.sin(a) * sp * 0.5 - rand(20, 65); q.t0 = 0.07; q.s = 2; q.gy = e.y + rand(-9, 10); /* 落點散開成一片，不要擠成一條線 */ q.tr = Math.random() < 0.35 ? 0 : -1; }
     if (k === 'ash') { q.t0 = 0.45 + (1 - q.ry) * 0.25 + rand(0, 0.35); q.gy = e.y + rand(-1, 2); q.ember = Math.random() < 0.06; }
     return q;
   });
-  e.dead = { k, t: 0, f, parts };
+  if (k === 'slump') { // 垮掉：每一欄的像素往下塌，疊成一小堆
+    const cols = new Map<number, P[]>();
+    for (const q of parts) { const x = q.x - e.x; if (!cols.has(x)) cols.set(x, []); cols.get(x)!.push(q); }
+    for (const [x, list] of cols) {
+      list.sort((a, b) => b.y - a.y);
+      list.forEach((q, i) => { q.x0 = q.x; q.y0 = q.y; q.tx = e.x + x * 1.3 + rand(-0.6, 0.6); q.ty = e.y - Math.floor(i * 0.3); q.t0 = 0.16 + (1 - q.ry) * 0.12 + rand(0, 0.08); });
+    }
+  }
+  e.dead = { k, t: 0, f, parts, bl: [] };
   if (k === 'gore') e.dead.gore = mkGore(e, f, fromLeft), e.dead.parts = [];
 }
 
@@ -96,7 +116,7 @@ function shadow(e: Enemy, f: Frame, alpha = 1, sinkOff = 0) {
     const px = -uy, py = ux; // 寬度方向：垂直於投影方向
     const sx = e.right ? 1 : -1;
     c.setTransform(px * sx, py * sx, -ux * k, -uy * k, e.x, e.y);
-    c.drawImage(f.black, -CELL / 2, -FOOT + sinkOff, CELL, CELL);
+    c.drawImage(f.taper, -CELL / 2, -FOOT + sinkOff, CELL, CELL);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.fillStyle = '#000'; c.globalAlpha = 0.25 * alpha; c.beginPath(); c.ellipse(e.x, e.y, 5, 1.6, 0, 0, Math.PI * 2); c.fill(); // 腳下接地的一小團
   }
@@ -108,7 +128,7 @@ function sprite(f: HTMLCanvasElement, x: number, y: number, right: boolean, clip
   c.translate(Math.round(x), Math.round(y) - FOOT + off); if (!right) c.scale(-1, 1);
   c.drawImage(f, -CELL / 2, 0); c.restore();
 }
-const px1 = (x: number, y: number, r: number, g: number, b: number, a: number) => { c.globalAlpha = a; c.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`; c.fillRect(Math.round(x), Math.round(y), 1, 1); };
+const px1 = (x: number, y: number, r: number, g: number, b: number, a: number, w = 1, h = w) => { c.globalAlpha = a; c.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`; c.fillRect(Math.round(x), Math.round(y), w, h); };
 
 function drawDead(e: Enemy, dt: number) {
   const D = e.dead!; D.t += dt; const t = D.t, f = D.f;
@@ -123,10 +143,13 @@ function drawDead(e: Enemy, dt: number) {
     }
   } else if (D.k === 'burst') {
     if (t < 0.07) { shadow(e, f); sprite(f.white, e.x, e.y, e.right); return; }
+    if (t - dt < 0.07) { const dir = light.x < e.x ? 1 : -1; for (let i = 0; i < 45; i++) { const a = -Math.PI / 2 + dir * rand(0.2, 1.5) + rand(-0.6, 0.6), sp = rand(20, 90); blood(D, e.x, e.y + f.top / 2, Math.cos(a) * sp, Math.sin(a) * sp, e.y + rand(-9, 11), Math.random() < 0.3 ? 2 : 1); } }
+    drawBlood(D, t, dt, 1.6);
     for (const p of D.parts) {
+      if (!p.land && p.tr !== undefined && p.tr >= 0) { p.tr -= dt; if (p.tr < 0) { p.tr = 0.03; blood(D, p.x, p.y, p.vx * 0.1, 0, p.gy + rand(-1, 1)); } } // 部分碎片拖著血
       if (!p.land) { p.vy += 240 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.y >= p.gy && p.vy > 0) { p.y = p.gy; if (Math.abs(p.vy) > 60 && Math.random() < 0.5) { p.vy *= -0.3; p.vx *= 0.5; } else { p.land = true; } } }
       const dk = Math.min(1, t / 1.2), a = t < 1.3 ? 1 : Math.max(0, 1 - (t - 1.3) / 1.0);
-      px1(p.x, p.y, p.r * (1 - 0.45 * dk), p.g * (1 - 0.55 * dk), p.b * (1 - 0.5 * dk), a);
+      px1(p.x, p.y, p.r * (1 - 0.45 * dk), p.g * (1 - 0.55 * dk), p.b * (1 - 0.5 * dk), a, p.s ?? 1);
     }
   } else if (D.k === 'sink') {
     const shake = t < 1.25 ? (Math.floor(t * 40) % 2 ? 1 : -1) * (t < 0.3 ? 1 : 0.7) : 0;
@@ -141,6 +164,25 @@ function drawDead(e: Enemy, dt: number) {
     // 地面揚起的塵：下沉時從腳下兩側冒出
     if (t > 0.3 && t < 1.25 && Math.random() < 0.9) for (let i = 0; i < 2; i++) D.parts.push({ x: e.x + rand(-7, 7), y: e.y + rand(-1, 1), vx: rand(-14, 14), vy: rand(-10, -2), r: 120, g: 112, b: 104, a: 1, t0: t, gy: 0, ry: 0, land: true });
     for (const p of D.parts) if (p.land) { const u = t - p.t0; if (u > 0.6) continue; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 12 * dt; px1(p.x, p.y, p.r, p.g, p.b, 0.7 * (1 - u / 0.6)); }
+  } else if (D.k === 'slump') {
+    // 垮掉：輕輕一閃、抖一下，然後整個人往下癱成一堆；底下慢慢滲出一灘血，最後一起淡掉
+    if (t < 0.05) { shadow(e, f); sprite(f.white, e.x, e.y, e.right); return; }
+    const end = Math.max(0, t - 1.9), fade = Math.max(0, 1 - end / 1.2);
+    shadow(e, f, Math.max(0, 1 - t / 0.5));
+    if (t > 0.45) { // 血慢慢滲開
+      const k = Math.min(1, (t - 0.45) / 1.3), rx = 1 + 7 * Math.sqrt(k), ry = 0.6 + 1.9 * Math.sqrt(k), [r, g, b] = hex(DEF.grunt.blood);
+      c.globalAlpha = 0.85 * fade; c.fillStyle = `rgb(${r * 0.8 | 0},${g * 0.8 | 0},${b * 0.8 | 0})`;
+      for (let yy = -Math.floor(ry); yy <= Math.floor(ry); yy++) { const hw = rx * Math.sqrt(Math.max(0, 1 - (yy / (ry + 0.5)) ** 2)); c.fillRect(Math.round(e.x - hw + 1), Math.round(e.y + 1 + yy), Math.round(hw * 2), 1); }
+    }
+    if (t > 0.3 && t - dt <= 0.3) for (let i = 0; i < 6; i++) blood(D, e.x + rand(-4, 4), e.y - rand(3, 8), rand(-12, 12), rand(-15, -5), e.y + rand(0, 2));
+    drawBlood(D, t, dt, 1.9);
+    const shake = t < 0.16 ? (Math.floor(t * 50) % 2 ? 1 : 0) : 0;
+    for (const p of D.parts) {
+      const u = Math.min(1, Math.max(0, (t - p.t0) / (0.32 + p.ry * 0.12)));
+      const x = p.x0! + (p.tx! - p.x0!) * (1 - (1 - u) * (1 - u)) + shake, y = p.y0! + (p.ty! - p.y0!) * u * u + Math.floor(end * 2);
+      const dk = 1 - 0.35 * Math.min(1, t / 1.5);
+      px1(x, y, p.r * dk, p.g * dk, p.b * dk, fade);
+    }
   } else {
     // 化灰：閃白 → 慢慢變成黑色剪影 → 從上面開始崩落成一堆 → 被風吹走
     const blk = Math.min(1, Math.max(0, (t - 0.1) / 0.35));
@@ -161,18 +203,19 @@ function drawDead(e: Enemy, dt: number) {
 }
 
 
-const BLOOD = () => { const v = rand(0.55, 1); return [150 * v + 20, 14 * v, 18 * v]; };
-function blood(D: { parts: P[] }, x: number, y: number, vx: number, vy: number, gy: number) {
-  const [r, g, b] = BLOOD(); D.parts.push({ x, y, vx, vy, r, g, b, a: 1, t0: 0, gy, ry: 0 });
+const BLOOD = () => { const v = rand(0.6, 1.1), [r, g, b] = hex(DEF.grunt.blood); return [Math.min(255, r * v), g * v, b * v]; };
+function blood(D: { bl: P[] }, x: number, y: number, vx: number, vy: number, gy: number, s = 1) {
+  const [r, g, b] = BLOOD(); D.bl.push({ x, y, vx, vy, r, g, b, a: 1, t0: 0, gy, ry: 0, s });
 }
 function mkGore(e: Enemy, f: Frame, dir: number): Gore {
-  const h = -f.top, cut = Math.round(f.top + h * 0.5); // 從身體中間（腰）斷開
+  // 斷口的高度（身高的 38～62%）和角度（±20°）每次都不一樣
+  const h = -f.top, cut = Math.round(f.top + h * rand(0.38, 0.62)), tn = Math.tan(rand(-0.35, 0.35));
   const sx = e.right ? 1 : -1;
   const up: Bit[] = [], lo: Bit[] = [];
   for (const p of f.px) {
-    const d = Math.abs(p.y - cut) / h; // 離斷口越近越早瓦解
-    const b: Bit = { x: p.x * sx, y: p.y - cut, r: p.r, g: p.g, b: p.b, t0: 0.12 + d * 2.2 + rand(0, 0.25) };
-    (p.y < cut ? up : lo).push(b);
+    const bx = p.x * sx, side = p.y - cut - tn * bx, d = Math.abs(side) / Math.hypot(1, tn) / h; // 離斷口越近越早瓦解
+    const b: Bit = { x: bx, y: p.y - cut, r: p.r, g: p.g, b: p.b, t0: 0.12 + d * 2.2 + rand(0, 0.25) };
+    (side < 0 ? up : lo).push(b);
   }
   const half: Piece[] = [
     { bits: up, x: e.x, y: e.y + cut, vx: dir * rand(45, 60), vy: -rand(18, 26), ang: 0, va: 0, gy: e.y + rand(-2, 3), land: false, fly: true, trail: 0 },
@@ -188,7 +231,7 @@ function mkGore(e: Enemy, f: Frame, dir: number): Gore {
   }
   return { half, chunks, dir };
 }
-function drawPiece(p: Piece, t: number, D: { parts: P[] }, dissolve: boolean, dt: number) {
+function drawPiece(p: Piece, t: number, D: { bl: P[] }, dissolve: boolean, dt: number) {
   const ca = Math.cos(p.ang), sa = Math.sin(p.ang), sq = p.sq ?? 0, kx = 1 + 0.5 * sq, ky = 1 - 0.7 * sq; // sq：壓扁的程度（0～1）
   for (const b of p.bits) {
     if (b.off) continue;
@@ -206,6 +249,16 @@ function drawPiece(p: Piece, t: number, D: { parts: P[] }, dissolve: boolean, dt
     if (p.y >= p.gy && p.vy > 0) { if (p.vy > 70 && p.va !== 0) { p.vy *= -0.25; p.vx *= 0.5; p.va *= 0.4; } else { p.land = true; p.y = p.gy; p.lt = 0; } }
   } else if (p.fly) { p.vx *= Math.pow(0.02, dt); p.x += p.vx * dt; if (p.lt !== undefined && p.va === 0) { p.lt += dt; p.sq = Math.min(1, p.lt / 0.12); } } // 落地後滑一小段；斷成的兩截落地就壓扁
 }
+/** 血滴：飛、落地變成血跡、慢慢變暗，3 秒後淡掉 */
+function drawBlood(D: { bl: P[] }, t: number, dt: number, fade = 3) {
+  for (const p of D.bl) {
+    if (!p.land) { p.vy += 240 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.y >= p.gy && p.vy > 0) { p.y = p.gy; p.land = true; p.t0 = t; } }
+    const age = p.land ? t - p.t0 : 0, a = t < fade ? 1 : Math.max(0, 1 - (t - fade) / 1.5);
+    const dk = Math.min(1, age / 1.5) * 0.45, s = p.s ?? 1;
+    px1(p.x, p.y, p.r * (1 - dk), p.g, p.b, a, p.land ? s + 1 : s, p.land ? 1 : s); // 落地攤開成一小條
+  }
+  c.globalAlpha = 1;
+}
 function drawGore(e: Enemy, dt: number) {
   const D = e.dead!, G = D.gore!, t = D.t, f = D.f;
   if (t < 0.06) { sprite(f.white, e.x, e.y, e.right); return; }
@@ -214,13 +267,7 @@ function drawGore(e: Enemy, dt: number) {
     for (let i = 0; i < 70; i++) { const a = -Math.PI / 2 + G.dir * rand(0.3, 1.5) + rand(-0.5, 0.5), sp = rand(15, 75); blood(D, e.x, cy, Math.cos(a) * sp, Math.sin(a) * sp, e.y + rand(-5, 9)); }
   }
   // 血滴和地上的血跡（畫在最底下）
-  for (const p of D.parts) {
-    if (!p.land) { p.vy += 240 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.y >= p.gy && p.vy > 0) { p.y = p.gy; p.land = true; p.t0 = t; } }
-    const age = p.land ? t - p.t0 : 0, a = t < 3 ? 1 : Math.max(0, 1 - (t - 3) / 1.5);
-    const dk = Math.min(1, age / 1.5) * 0.45;
-    px1(p.x, p.y, p.r * (1 - dk), p.g, p.b, a);
-    if (p.land && age < 0.05) px1(p.x + 1, p.y, p.r * 0.8, p.g, p.b, a * 0.8); // 落地濺開一點
-  }
+  drawBlood(D, t, dt);
   c.globalAlpha = 1;
   // 下半身：愣一下才往後倒
   const lo = G.half[1], k = Math.min(1, Math.max(0, (t - 0.35) / 0.35));
@@ -266,6 +313,8 @@ buttons('shadow', [['sprite', 'sprite 變形投影（新）'], ['old', '梯形�
 buttons('death', DEATHS, () => death, v => { death = v as Death; const e = enemies.find(e => !e.dead); if (e) kill(e, death); });
 document.getElementById('all')!.onclick = () => enemies.forEach(e => kill(e, death));
 document.getElementById('revive')!.onclick = () => enemies.forEach(e => e.dead = null);
+const bi = document.getElementById('blood') as HTMLInputElement;
+bi.oninput = () => DEF.grunt.blood = bi.value; // 只是試色；正式的顏色寫在敵人資料裡
 const sb = document.getElementById('slow')!;
 sb.onclick = () => { slow = !slow; sb.className = slow ? 'on' : ''; };
 const toGame = (ev: PointerEvent) => { const r = cv.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * W, (ev.clientY - r.top) / r.height * H]; };
