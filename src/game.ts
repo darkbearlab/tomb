@@ -10,7 +10,7 @@ import { recAtk, recRoom, recSample, clearStats, type AtkK } from './stats';
 import { settings, setBtnScale, setVolume, resetPositions, saveSettings, BtnKey, BTN_STEP, BTN_MIN, BTN_MAX } from './settings';
 import { Dir4, OPP, Room, Run, Item, newRun, roomDistances, desecration, roomPx, newStat, type Stat, tagRoom, carryRoutes, defaultDest, nextDest } from './map';
 import { STORY } from './story';
-import { saveRun, loadRun, clearRun, setSaveDisabled } from './save';
+import { saveRun, loadRun, clearRun, setSaveDisabled, setSaveMode, BEAT_KEY, hasSaved } from './save';
 import {
   coffinPx, tileAt, setTile, blocked, pushOutTiles, clearLine, freeSpot, nextStep, blocksShot, bumpLayout,
   T_FLOOR, T_BREAK, T_LAVA, T_PIT, T_VOID, T_WALL, type Mover, applyTemplate, templateError, tileCenter, templateDoors, buildLayout } from './layout';
@@ -271,18 +271,19 @@ export function startNew() {
 
 /** 主選單的項目 */
 export const titleItems = () => [
-  { id: 'beat', label: '開始' },
+  ...(hasSaved(BEAT_KEY) ? [{ id: 'beatResume', label: '繼續' }, { id: 'beat', label: '重新開始' }] : [{ id: 'beat', label: '開始' }]),
   { id: 'tut', label: '教學' },
   // 封存的正式模式
   ...(!CLASSIC ? [] : G.hasSave ? [{ id: 'resume', label: '舊版：繼續' }, { id: 'new', label: '舊版：重新開始' }] : [{ id: 'new', label: '舊版（無節拍）' }]),
 ];
 export const titleGeom = () => ({ y0: Math.round(view.H * 0.3) + 48, h: 20 });
 
-/** 進出節拍試作。它是獨立的一局，不讀也不寫正式存檔 */
+/** 進出節拍版。節拍版和封存的舊版各有自己的存檔 */
 function setBeat(on: boolean) {
   if (beat.on === on) return;
   beat.on = on; beatReset();
-  setSaveDisabled(on || TEST.on);
+  setSaveMode(on);
+  setSaveDisabled(TEST.on);
   G.hasSave = loadRun() !== null;
 }
 
@@ -295,6 +296,7 @@ export const hooks: { pre?: () => void } = {};
  */
 export function simRoom(saintId: string, size: SizeK, types: EType[], reachK = 1, doorShare = 0) {
   setBeat(true);
+  setSaveDisabled(true); // 模擬不能蓋掉真正的存檔
   G.pick.saint = Math.max(0, SAINTS.findIndex(s => s.id === saintId));
   startNew();
   const run = G.run!, room = cur();
@@ -320,6 +322,7 @@ export function simRoom(saintId: string, size: SizeK, types: EType[], reachK = 1
 /** 教學房：和正式進度無關的一間房，一步一步教拍子、B、點燈和抬棺（見 tutTick） */
 function startTutorial() {
   beatReset();
+  setSaveDisabled(true); // 教學不存檔，免得蓋掉正式的進度
   G.mode = 'tut'; G.tut = { step: 0, a: 0, b: 0, wait: 0 };
   G.run = newRun(2, 1, SAINTS[G.pick.saint].id, COFFINS[0].id);
   G.run.candles = cur().lamps.length;
@@ -1815,8 +1818,9 @@ export function update(dt: number) {
     if (tap || input.aP || input.startP) {
       const id = items[g.titleSel].id;
       if (id === 'resume') resume();
+      else if (id === 'beatResume') { setBeat(true); setSaveDisabled(TEST.on); resume(); }
       else if (id === 'tut') { setBeat(true); startTutorial(); }
-      else { setBeat(id === 'beat'); g.story = 0; go(id === 'beat' ? 'story' : 'saint'); }
+      else { setBeat(id === 'beat'); setSaveDisabled(TEST.on); g.story = 0; go(id === 'beat' ? 'story' : 'saint'); }
     }
     return;
   }

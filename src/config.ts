@@ -43,7 +43,7 @@ export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: nu
 };
 
 // 生命以「半格」為單位
-export const PLAYER_HP = 10; // 5 顆愛心
+export const PLAYER_HP = 16; // 8 顆愛心（2026-12-17 從 5 顆放寬：上限加大、回血不變，做出慢慢被拖垮的感覺）
 export const COFFIN_HP = 12; // 6 盞燭火
 export const HEAL = 2; // 愛心／燭火道具各補一格
 

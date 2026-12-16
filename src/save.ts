@@ -2,9 +2,13 @@ import { placeFixtures } from './layout';
 import { tagRoom, newStat, type Run } from './map';
 
 // 地圖方向改過（往上是深入），舊存檔不相容，所以換新的 key
-const KEY = 'tomb.save.v7';
+const CLASSIC_KEY = 'tomb.save.v7';
+/** 節拍版（正式玩法）的存檔，和封存的舊版分開 */
+export const BEAT_KEY = 'tomb.save.beat.v1';
+let KEY = CLASSIC_KEY;
+export const setSaveMode = (beatOn: boolean) => { KEY = beatOn ? BEAT_KEY : CLASSIC_KEY; };
 
-// 試玩模式（從編輯器開的）不讀也不寫存檔，免得蓋掉正式的進度
+// 試玩模式（從編輯器開的）、教學、模擬不讀也不寫存檔，免得蓋掉正式的進度
 let off = false;
 export const setSaveDisabled = (v: boolean) => { off = v; };
 
@@ -13,10 +17,13 @@ export function saveRun(run: Run) {
   try { localStorage.setItem(KEY, JSON.stringify(run)); } catch { /* 無痕模式等情況下存不了，略過 */ }
 }
 
-export function loadRun(): Run | null {
+/** 只看有沒有存檔（每一格都會問，不解析內容） */
+export const hasSaved = (key: string) => { try { return !off && localStorage.getItem(key) !== null; } catch { return false; } };
+
+export function loadRun(key = KEY): Run | null {
   if (off) return null;
   try {
-    const s = localStorage.getItem(KEY);
+    const s = localStorage.getItem(key);
     if (!s) return null;
     const r = JSON.parse(s) as Run;
     if (r && typeof r.tokens !== 'number') r.tokens = 0; // 舊存檔沒有這一欄

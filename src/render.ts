@@ -787,9 +787,9 @@ function drawHud(c: Ctx) {
   }
   rect(c, W - 86, y - 3, 86, 25, 'rgba(0,0,0,0.5)');
   for (let i = 0; i < PLAYER_HP / 2; i++) {
-    const x = 6 + i * 10, v = run.hp - i * 2;
-    rect(c, x, y, 8, 7, '#3a1b1e');
-    if (v >= 2) rect(c, x, y, 8, 7, '#e5484d'); else if (v === 1) rect(c, x, y, 4, 7, '#e5484d');
+    const x = 4 + i * 7, v = run.hp - i * 2; // 8 顆心要擠進左上角 60 寬的底色裡
+    rect(c, x, y, 6, 7, '#3a1b1e');
+    if (v >= 2) rect(c, x, y, 6, 7, '#e5484d'); else if (v === 1) rect(c, x, y, 3, 7, '#e5484d');
   }
   // 聖棺的燭火：小十字後面排一列小火焰，一點耐久一盞
   rect(c, 8, y + 11, 2, 8, '#c9a84a'); rect(c, 6, y + 13, 6, 2, '#c9a84a');
