@@ -1,6 +1,6 @@
 import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
 import { STORY, ENDING, TUT_HINTS } from './story';
-import { tilesReady, drawGround, drawWalls, drawDoor, spr } from './tiles';
+import { tilesReady, drawGround, wallRows, drawDoor, spr, type WallRow } from './tiles';
 import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, FOOT, CELL } from './sprites';
 import { drawDecals, drawDeaths } from './gore';
 import type { Enemy } from './game';
@@ -86,6 +86,26 @@ function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
   c.drawImage(fr.taper, -CELL / 2, -FOOT);
   c.restore();
   c.save(); c.globalAlpha = 0.3; c.fillStyle = '#08060e'; c.beginPath(); c.ellipse(x, y, 5, 1.6, 0, 0, Math.PI * 2); c.fill(); c.restore(); // 腳下接地的一小團
+}
+/** 還沒點亮的房間：整間壓暗，放了蠟燭的點周圍留一圈亮的 */
+function unlitShade(c: Ctx, room: ReturnType<typeof cur>, rw: number, rh: number) {
+  c.save(); c.beginPath(); c.rect(0, -TILE, rw, rh + TILE);
+  for (const t of room.lamps.filter((_, i) => room.lampOn[i])) { const q = tileCenter(t); c.moveTo(q.x + (LAMP_GLOW + 0.5) * TILE, q.y); c.arc(q.x, q.y, (LAMP_GLOW + 0.5) * TILE, 0, Math.PI * 2, true); }
+  c.fillStyle = 'rgba(14,12,28,0.45)'; c.fill('evenodd'); c.restore();
+}
+/** 畫一列牆。地板上的壓暗（沒點亮、節拍的四周壓暗）也要壓在牆上，所以先在小畫布上只壓牆的像素再貼上去 */
+let wallTmp: HTMLCanvasElement | null = null;
+function drawWallRow(c: Ctx, r: WallRow, room: ReturnType<typeof cur>, rw: number, rh: number) {
+  if (room.lit && !beat.on) { c.drawImage(r.cv, 0, r.top); return; }
+  if (!wallTmp || wallTmp.width !== r.cv.width || wallTmp.height !== r.cv.height) { wallTmp = document.createElement('canvas'); wallTmp.width = r.cv.width; wallTmp.height = r.cv.height; }
+  const x = wallTmp.getContext('2d')!;
+  x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-over';
+  x.clearRect(0, 0, wallTmp.width, wallTmp.height); x.drawImage(r.cv, 0, 0);
+  x.globalCompositeOperation = 'source-atop'; x.translate(0, -r.top);
+  if (!room.lit) unlitShade(x, room, rw, rh);
+  if (beat.on) { const k = cpos(); drawDim(x, rw, rh, k.x, k.y); }
+  x.globalCompositeOperation = 'source-over';
+  c.drawImage(wallTmp, 0, r.top);
 }
 function castShadow(c: Ctx, x: number, y: number, w: number, kx: number, ky: number, len: number, amt: number) {
   const d = Math.hypot(x - kx, y - ky);
@@ -284,18 +304,13 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   }
 
   if (art) {
-    drawDecals(c, room); // 血跡和屍體：在地板上、被牆蓋住
-    drawWalls(c);
+    drawDecals(c, room); // 血跡和屍體：在地板上、被牆蓋住（牆在後面和角色一起依深度畫）
     // 焦地：慢慢明暗起伏的熱光
     c.globalAlpha = 0.14 + 0.1 * Math.sin(performance.now() / 420); c.fillStyle = '#ff5a1a';
     room.grid.forEach((row, gy) => { for (let gx = 0; gx < row.length; gx++) if (row[gx] === T_LAVA) c.fillRect((gx + 1) * TILE, (gy + 1) * TILE, TILE, TILE); });
     c.globalAlpha = 1;
-    // 還沒點亮：整間壓暗，只有放了蠟燭的點周圍亮一圈
-    if (!room.lit) {
-      c.save(); c.beginPath(); c.rect(0, -TILE, rw, rh + TILE);
-      for (const t of room.lamps.filter((_, i) => room.lampOn[i])) { const q = tileCenter(t); c.moveTo(q.x + (LAMP_GLOW + 0.5) * TILE, q.y); c.arc(q.x, q.y, (LAMP_GLOW + 0.5) * TILE, 0, Math.PI * 2, true); }
-      c.fillStyle = 'rgba(14,12,28,0.45)'; c.fill('evenodd'); c.restore();
-    }
+    // 還沒點亮：整間壓暗，只有放了蠟燭的點周圍亮一圈（牆在後面一列一列畫時各自壓）
+    if (!room.lit) unlitShade(c, room, rw, rh);
   }
   // 格局：牆柱、可破壞物、坑
   if (!art) for (let gy = 0; gy < room.grid.length; gy++) {
@@ -339,9 +354,14 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   // 節拍試作：四周固定壓暗。只壓地板和牆，門的警示、預告和角色都在這之後才畫，維持原本的亮度
   if (beat.on) { const k = cpos(); drawDim(c, rw, rh, k.x, k.y); }
 
+  // 有高度的東西（牆的每一列、門、燭台、聖泉、聖棺、敵人、玩家）先收進清單，最後依腳底的深度由北往南畫，
+  // 南邊的才會蓋住北邊的。同深度時牆先、門其次、其他最後。地上的東西（預告、池子、影子）在這之前直接畫
+  const layer: [number, number, () => void][] = [];
+  const late: (() => void)[] = []; // 一定要看得到的記號（驚嘆號、倒數），在全部之後畫
+  if (art) for (const r of wallRows()) layer.push([r.key, 0, () => drawWallRow(c, r, room, rw, rh)]);
   // 門
   const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 90);
-  for (const d of Object.keys(room.doors) as Dir4[]) {
+  for (const d of Object.keys(room.doors) as Dir4[]) layer.push([d === 'n' ? TILE : d === 's' ? rh : doorPos(d, rw, rh).y + TILE, 1, () => {
     const p = doorPos(d, rw, rh);
     const horiz = d === 'n' || d === 's';
     const w = horiz ? 32 : TILE, h = horiz ? TILE : 32;
@@ -365,7 +385,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       c.globalAlpha = 1;
       if (!art) rect(c, p.x - w / 2 + 2, p.y - h / 2 + 2, w - 4, h - 4, '#17151d');
     }
-  }
+  }]);
 
   // 聖棺光環（棺位由格局決定，不一定在正中央）
   const cf0 = cpos(), kx = cf0.x, ky = cf0.y;
@@ -375,7 +395,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.globalAlpha = 1;
 
   // 蠟燭點：放了的有燭火，沒放的是空燭台
-  room.lamps.forEach((t, i) => {
+  room.lamps.forEach((t, i) => layer.push([tileCenter(t).y + 4, 2, () => {
     const { x: lx, y: ly } = tileCenter(t);
     if (art) {
       spr(c, room.lampOn[i] ? 'brazier_bowl_lit' : 'brazier_bowl_unlit', lx, ly + TILE / 2);
@@ -387,9 +407,9 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       const flick = Math.floor(performance.now() / 180 + i * 1.7) % 2;
       rect(c, lx - 3, ly - 9 + flick, 6, 7 - flick, '#ffb347'); rect(c, lx - 1, ly - 7, 2, 4, '#fff3c4');
     } else rect(c, lx - 3, ly - 3, 6, 6, '#2a2733');
-  });
+  }]));
   // 洗滌點（聖泉）。用過就乾了
-  if (room.font) {
+  if (room.font) layer.push([tileCenter(room.fontAt).y + 4, 2, () => {
     const { x: fx, y: fy } = tileCenter(room.fontAt);
     if (art) {
       spr(c, 'font_holy_water', fx, fy + TILE / 2);
@@ -399,7 +419,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, fx - 5, fy - 3, 10, 6, room.font === 1 ? '#5ec8f0' : '#2a2f36');
     if (room.font === 1 && Math.floor(performance.now() / 400) % 2 === 0) rect(c, fx - 1, fy - 2, 2, 2, '#e8fbff');
     }
-  }
+  }]);
 
   // 地上的道具（整備階段才亮起來）
   const dim = G.phase !== 'prep';
@@ -489,6 +509,8 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   }
 
   // 聖棺
+  const hz0 = !!(G.carry && G.carry.horiz);
+  layer.push([ky + (hz0 ? 7 : 11), 2, () => {
   const cf = G.coffinFlash > 0;
   if (art) {
     // 安放時有棺座；抬著時沒有。被打到時疊一層亮光
@@ -512,19 +534,19 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   }
   // 燭火插在棺蓋上
   coffinCandles(c, kx, ky, !!(G.carry && G.carry.horiz), coffinMax(), Math.max(0, G.run!.coffin));
+  }]);
 
   // 正在死的敵人（屍體、血）
   drawDeaths(c, cur());
   // 敵人
-  for (const e of G.enemies) {
-    if (e.st === 'wait' || e.st === 'hold') continue;
+  for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold') layer.push([e.y + EDEF[e.t].r, 2, () => {
     const d = EDEF[e.t];
     if (e.st === 'spawn') {
       const k = 1 - e.tm / 1.0;
       c.strokeStyle = d.col; c.lineWidth = 1;
       c.strokeRect(Math.round(e.x - d.r) + 0.5, Math.round(e.y - d.r) + 0.5, d.r * 2 - 1, d.r * 2 - 1);
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
-      continue;
+      return;
     }
     pushSink(c, e.x, e.y + d.r, d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
     const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : e.hop ? BEAT.hopCol : d.col;
@@ -556,21 +578,24 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     // 衝著聖棺來的敵人頭上有驚嘆號（這一下打到聖棺會扣燭火）；打玩家的沒有記號。
     // 出手後目標就鎖定了，所以預告和衝撞中看 aim；還在走的時候看仇恨
     const locked = e.st === 'windup' || e.st === 'charge';
-    if (kd !== 'summon' && (locked ? e.aim === 'c' : e.thP < e.thC)) {
+    const T = c.getTransform();
+    if (kd !== 'summon' && (locked ? e.aim === 'c' : e.thP < e.thC)) late.push(() => {
+      c.save(); c.setTransform(T);
       const hx = Math.round(e.x), hy = Math.round(art ? e.y + d.r - 27 : e.y - d.r - (d.fly ? 5 : 3)); // sprite 比色塊高，記號放在頭上
       // 預告中快閃，提醒這一下要來了
       const on = !locked || Math.floor(performance.now() / 90) % 2 === 0;
       rect(c, hx - 2, hy - 9, 4, 9, '#1c1a24');                       // 深色底，在亮的地板上也看得到
       rect(c, hx - 1, hy - 8, 2, 4, on ? '#ffcf5a' : '#fff');
       rect(c, hx - 1, hy - 3, 2, 2, on ? '#ffcf5a' : '#fff');
-    }
+      c.restore();
+    });
     c.restore();
     // 三拍的敵人：腳下三個點倒數，全滿就打下來
-    if (beat.on && e.st === 'windup' && RHYTHM[e.t]?.every === 6) {
+    if (beat.on && e.st === 'windup' && RHYTHM[e.t]?.every === 6) late.push(() => {
       const left = Math.ceil((e.left ?? 0) / (BEAT.grid * BEAT.whole) - 0.2);
       for (let i = 0; i < 3; i++) rect(c, e.x - 7 + i * 5, e.y + d.r + 3, 4, 3, i < 4 - left ? '#ffcf5a' : '#4a3a52');
-    }
-  }
+    });
+  }]);
 
   // 玩家
   const p = G.p;
@@ -591,6 +616,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, p.x - 5 - DX[p.ddir] * 20, p.y - 6 - DY[p.ddir] * 20, 10, 12, 'rgba(120,200,255,0.18)');
   }
   const fin = G.finish;
+  layer.push([p.y + 6, 2, () => {
   if (fin?.k === 'saint') {
     // 聖人倒下：慢慢往一側倒，之後的敗北畫面也維持躺著
     const k = Math.min(1, fin.t / (FINISH.lose * 0.75)), e = k * k * (3 - 2 * k);
@@ -615,6 +641,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, p.x + DX[p.dir] * 5 - 1.5, p.y + DY[p.dir] * 5 - 1.5, 3, 3, '#fff3c4');
     c.restore();
   }
+  }]);
+  layer.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const l of layer) l[2]();
+  for (const f of late) f();
   // 節拍條：揮完第 1、2 下之後，游標從左跑到右。
   // 綠色區段按 A = 接下一下連段；金色區段按 A = 停頓後的重擊；灰色 = 按了會從頭來
   if (!beat.on && G.phase !== 'prep' && (p.step === 1 || p.step === 2) && (p.st === 'swing' || p.st === 'idle')) {

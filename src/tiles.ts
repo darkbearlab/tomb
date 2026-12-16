@@ -32,7 +32,10 @@ export function spr(c: Ctx, name: string, x: number, y: number) {
 // ───────── 靜態的地面和牆：每間房算一次，畫進離屏畫布 ─────────
 
 const PAD = 32; // 北牆是高牆（2.25 公尺），牆頂會往上凸出房間外約 26 px
-interface Cache { key: string; ground: HTMLCanvasElement; walls: HTMLCanvasElement }
+/** 一列牆：key 是這一列的底邊（房間座標），用來和角色、聖棺依深度排序；cv 從 top 開始往下畫 */
+export interface WallRow { key: number; top: number; cv: HTMLCanvasElement }
+interface Cache { key: string; ground: HTMLCanvasElement; rows: WallRow[] }
+const ROW_UP = 56, ROW_DN = 4; // 一列牆的零件從底邊往上最多多高、往下多少
 let cache: Cache | null = null;
 
 /** 含外牆的整張字元圖：外圈是牆，門的兩格是 D，外面當虛空 */
@@ -81,10 +84,10 @@ const pick = <T>(list: T[], r: number) => list[Math.min(list.length - 1, Math.fl
 function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) => boolean, des: number): Cache {
   const w = rw / TILE, h = rh / TILE, rows = fullRows(room, w, h), id = room.id;
   const mk = () => { const cv = document.createElement('canvas'); cv.width = rw; cv.height = rh + PAD; return cv; };
-  const ground = mk(), walls = mk();
-  const g = ground.getContext('2d')!, k = walls.getContext('2d')!;
-  g.imageSmoothingEnabled = k.imageSmoothingEnabled = false;
-  g.translate(0, PAD); k.translate(0, PAD);
+  const ground = mk();
+  const g = ground.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  g.translate(0, PAD);
   const bad = (x: number, y: number, salt: number) => hash(id + salt, x, y) < des;
   const inner = (x: number, y: number) => x > 0 && y > 0 && x < w - 1 && y < h - 1;
   // [x, y, 名字, 同一列裡的先後, 錨點 x]
@@ -133,8 +136,19 @@ function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) 
   }
   // 由北往南畫，南邊的牆頂才會蓋在北邊的上面；同一列先畫牆再畫壁面
   objs.sort((a, b) => a[1] - b[1] || a[3] - b[3]);
-  for (const [, y, n, , ax] of objs) spr(k, n, ax, (y + 1) * TILE);
-  return { key: '', ground, walls };
+  // 每一列畫在自己的畫布上，畫面上才能和角色交錯排前後
+  const wrows: WallRow[] = [];
+  let row: WallRow | null = null, k: CanvasRenderingContext2D | null = null;
+  for (const [, y, n, , ax] of objs) {
+    const key = (y + 1) * TILE;
+    if (!row || row.key !== key) {
+      const cv = document.createElement('canvas'); cv.width = rw; cv.height = ROW_UP + ROW_DN;
+      row = { key, top: key - ROW_UP, cv }; wrows.push(row);
+      k = cv.getContext('2d')!; k.imageSmoothingEnabled = false; k.translate(0, -row.top);
+    }
+    spr(k!, n, ax, key);
+  }
+  return { key: '', ground, rows: wrows };
 }
 
 /** 畫地面（地板、坑、焦地、虛空、牆腳的雜物）。keep(x, y)：這格可以放雜物嗎；des：褻瀆程度 0～1 */
@@ -144,8 +158,8 @@ export function drawGround(c: Ctx, room: Room, rw: number, rh: number, keep: (x:
   if (!cache || cache.key !== key) { cache = build(room, rw, rh, keep, lv * 0.85); cache.key = key; }
   c.drawImage(cache.ground, 0, -PAD);
 }
-/** 畫牆、可破壞的牆和北牆的壁面（要在 drawGround 之後、同一間房） */
-export function drawWalls(c: Ctx) { if (cache) c.drawImage(cache.walls, 0, -PAD); }
+/** 牆、可破壞的牆和北牆的壁面，一列一張（要在 drawGround 之後、同一間房）。由北往南排好 */
+export function wallRows(): WallRow[] { return cache ? cache.rows : []; }
 
 /** 門：兩格寬的零件，錨點是兩格合起來的底邊正中 */
 export function drawDoor(c: Ctx, d: Dir4, open: boolean, rw: number, rh: number) {
