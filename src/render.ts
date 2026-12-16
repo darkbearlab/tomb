@@ -602,15 +602,31 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   const p = G.p;
   const blink = p.inv > 0 && p.st !== 'dash' && Math.floor(performance.now() / 60) % 2 === 0;
   if (p.st === 'swing') {
-    const sw = saint().swings[p.step]!;
+    const sd = saint(), sw = sd.swings[p.step]!;
     const k = p.t / sw.dur;
-    const a = p.dir * Math.PI / 4;
-    c.fillStyle = `rgba(255,255,255,${0.5 * (1 - k)})`;
-    c.beginPath(); c.moveTo(p.x, p.y);
+    const a0 = p.dir * Math.PI / 4;
     const reach = sw.reach * G.mods.reach; // 聖物會改變揮擊距離，顯示要跟著變
-    if (sw.arc >= 6) c.arc(p.x, p.y, reach, 0, Math.PI * 2);
-    else c.arc(p.x, p.y, reach, a - sw.arc / 2, a + sw.arc / 2);
-    c.closePath(); c.fill();
+    const dirs = sw.side === 'back' ? [a0 + Math.PI] : sw.side === 'both' ? [a0, a0 + Math.PI] : [a0];
+    c.fillStyle = `rgba(255,255,255,${(sd.weapon === 'whip' ? 0.25 : 0.5) * (1 - k)})`;
+    for (const a of dirs) {
+      c.beginPath(); c.moveTo(p.x, p.y);
+      if (sw.arc >= 6) c.arc(p.x, p.y, reach, 0, Math.PI * 2);
+      else c.arc(p.x, p.y, reach, a - sw.arc / 2, a + sw.arc / 2);
+      c.closePath(); c.fill();
+      if (sw.arc >= 6) break;
+    }
+    if (sd.weapon === 'whip') {
+      // 鞭子：一條彎的線從手上甩出去，鞭梢掃過整個範圍
+      const e = Math.min(1, k * 1.6);
+      c.strokeStyle = `rgba(240,220,200,${1 - k})`; c.lineWidth = 1.5;
+      for (const a of dirs) {
+        const span = sw.arc >= 6 ? Math.PI * 2 : sw.arc;
+        const ta = a - span / 2 + span * e, ca = ta - 0.6;
+        c.beginPath(); c.moveTo(p.x, p.y);
+        c.quadraticCurveTo(p.x + Math.cos(ca) * reach * 0.6, p.y + Math.sin(ca) * reach * 0.6, p.x + Math.cos(ta) * reach, p.y + Math.sin(ta) * reach);
+        c.stroke();
+      }
+    }
   }
   if (p.st === 'dash') {
     rect(c, p.x - 5 - DX[p.ddir] * 10, p.y - 6 - DY[p.ddir] * 10, 10, 12, 'rgba(120,200,255,0.35)');

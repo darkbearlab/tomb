@@ -16,6 +16,7 @@ import {
 import {
   RELICS, MAX_RELICS, Mods, baseMods, calcMods, relicDef, SAINTS, COFFINS,
   saintDef, coffinDef, BKind, BCFG, AURA,
+  type Swing,
 } from './relics';
 import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL } from './beat';
 
@@ -67,7 +68,7 @@ export const G = {
   cam: { x: 0, y: 0, tx: 0, ty: 0 }, // 攝影機對準的房間座標（視窗中心）
   p: {
     x: 0, y: 0, dir: 2, st: 'idle' as PState, t: 0, step: 0, endAt: -9, buf: 0, hitDone: false,
-    inv: 0, dashCd: 0, ddir: 0, precise: false, holdT: 0, chargeT: 0, cued: false, cueT: 0,
+    inv: 0, dashCd: 0, ddir: 0, precise: false, holdT: 0, chargeT: 0, cued: false, cueT: 0, spinN: -1,
     bAt: -9,   // B 按下的時間（防禦型判斷精準用）
     stagT: 0,  // 破綻／被震開的剩餘時間
     emp: 0,    // 強化型態剩餘時間（無敵型）
@@ -849,16 +850,24 @@ function beginSwing(step: number) {
   if (step >= 3) sfx.heavy(); else sfx.swing();
 }
 
-function applySwing(step: number) {
+/** 這一下打得到 (dx, dy) 方向（距離 d）嗎：正面、背後、或前後兩道 */
+function inArc(sw: Swing, dx: number, dy: number, d: number) {
+  if (sw.arc >= 6 || d <= 8) return true;
+  const ux = DX[G.p.dir], uy = DY[G.p.dir];
+  const cos = clamp((dx * ux + dy * uy) / d, -1, 1);
+  const front = Math.acos(cos) <= sw.arc / 2, back = Math.acos(-cos) <= sw.arc / 2;
+  return sw.side === 'back' ? back : sw.side === 'both' ? front || back : front;
+}
+
+function applySwing(step: number, spin?: Swing) {
   const p = G.p;
-  const sw = saint().swings[step]!;
-  const ux = DX[p.dir], uy = DY[p.dir];
+  const sw = spin ?? saint().swings[step]!;
   let hits = 0;
   for (const e of G.enemies) {
     const dx = e.x - p.x, dy = e.y - p.y;
     const d = Math.hypot(dx, dy) || 1;
     if (d > sw.reach * G.mods.reach + bodyR(e.t)) continue;
-    if (sw.arc < 6 && d > 8 && Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) > sw.arc / 2) continue;
+    if (!inArc(sw, dx, dy, d)) continue;
     const dmg = (step >= 3 ? Math.max(1, sw.dmg + G.mods.heavy) : sw.dmg) // 收尾、重擊、突刺
       + (beat.on && step >= 3 ? beat.bonus + (step === 4 ? BEAT.heavyAdd : 0) : 0)
       + (empowered() ? BCFG.ghost.empDmg : 0);
@@ -871,7 +880,7 @@ function applySwing(step: number) {
   breakIn(p.x - reach, p.y - reach, p.x + reach, p.y + reach, (x, y) => {
     const dx = x - p.x, dy = y - p.y, d = Math.hypot(dx, dy) || 1;
     if (d > reach + 4) return false;
-    return sw.arc >= 6 || d <= 8 || Math.acos(clamp((dx * ux + dy * uy) / d, -1, 1)) <= sw.arc / 2;
+    return inArc(sw, dx, dy, d);
   });
   if (hits) { G.hitstop = step >= 3 ? 0.07 : 0.04; G.shake = Math.max(G.shake, step >= 3 ? 0.12 : 0.05); sfx.hit(); }
 }
@@ -975,11 +984,11 @@ function updatePlayer(dt: number) {
   } else if (p.st === 'swing') {
     const sw = sd.swings[p.step]!;
     p.t += dt * G.mods.atkSpd * (emp ? BCFG.ghost.empAtk : 1);
-    if (p.t < 0.1) { mx = DX[p.dir] * 40; my = DY[p.dir] * 40; }
+    if (p.t < 0.1) { mx = DX[p.dir] * (sw.lunge ?? 40); my = DY[p.dir] * (sw.lunge ?? 40); }
     if (!p.hitDone && p.t >= sw.hit) { p.hitDone = true; applySwing(p.step); }
     if (beat.on) {
       if (p.buf > 0 && beat.t >= beat.lock) beatSwing();
-      else if (beatHolding() && p.hitDone && p.step !== 5) { p.st = 'charge'; p.chargeT = beat.t - beat.pressT; }
+      else if (beatHolding() && p.hitDone && p.step !== 5) { p.st = 'charge'; p.chargeT = beat.t - beat.pressT; p.spinN = -1; }
       else if (p.t >= sw.dur) { p.st = 'idle'; p.endAt = G.now; if (p.step >= 3) p.step = 0; }
     } else if (p.buf > 0 && p.step < 3 && p.t >= sw.dur * COMBO.cancel) beginSwing(p.step + 1);
     else if (p.t >= sw.dur) {
@@ -991,6 +1000,12 @@ function updatePlayer(dt: number) {
     p.chargeT = beat.on ? beat.t - beat.pressT : p.chargeT + dt;
     const full = beat.on ? BEAT.hold * BEAT.grid : COMBO.chargeFull;
     if (before < full && p.chargeT >= full) sfx.charged();
+    // 鞭子：按著就一直甩圈，每拍打一次（舊模式每 0.45 秒）
+    if (sd.spin) {
+      const per = beat.on ? BEAT.grid * BEAT.whole : 0.45;
+      const n = Math.floor((beat.on ? beat.t : p.chargeT) / per);
+      if (n !== p.spinN) { if (p.spinN >= 0) { applySwing(0, sd.spin); addFx('ring', p.x, p.y, 0.2, sd.spin.reach * G.mods.reach, '#e0a0ff'); sfx.swing(); } p.spinN = n; }
+    }
     if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * speed * 0.4; my = DY[p.dir] * speed * 0.4; }
     if (!input.a && beat.on) {
       // 放開的那一刻也要踩拍。早放最多半格還是會出招
@@ -1009,8 +1024,8 @@ function updatePlayer(dt: number) {
       else if (p.step === 2) next = since <= COMBO.chain ? 3 : 4;
       beginSwing(next);
     } else {
-      if (beat.on) { if (combat && beatHolding()) { p.st = 'charge'; p.chargeT = beat.t - beat.pressT; } }
-      else if (combat && p.holdT >= COMBO.holdToCharge) { p.st = 'charge'; p.chargeT = 0; p.step = 0; }
+      if (beat.on) { if (combat && beatHolding()) { p.st = 'charge'; p.chargeT = beat.t - beat.pressT; p.spinN = -1; } }
+      else if (combat && p.holdT >= COMBO.holdToCharge) { p.st = 'charge'; p.chargeT = 0; p.step = 0; p.spinN = -1; }
       if (input.dir >= 0) { p.dir = input.dir; mx = DX[p.dir] * speed; my = DY[p.dir] * speed; }
     }
   }
