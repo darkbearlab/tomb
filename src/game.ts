@@ -1617,6 +1617,7 @@ export function update(dt: number) {
   if (g.screen === 'beat') {
     // 節拍試作的說明：拍子已經在走，可以先看著跟
     const n = beatTick(dt);
+    beat.vis = 1;
     if (n >= 0) sfx.beat(n % BEAT.whole === 0);
     if (ok || (g.sceneT > 0.35 && input.tapP)) { sfx.door(); startNew(); } else if (input.bP) go('coffin');
     return;
@@ -1686,10 +1687,11 @@ export function update(dt: number) {
     return;
   }
 
-  // 拍子一直走，打擊停頓也不停；開選單才會停。整備時只留重拍
+  // 拍子一直走，打擊停頓也不停；開選單才會停。只有戰鬥中聽得到、看得到，打完就淡掉
   if (beat.on) {
-    const n = beatTick(dt);
-    if (n >= 0 && (n % BEAT.whole === 0 || g.phase !== 'prep')) sfx.beat(n % BEAT.whole === 0);
+    const n = beatTick(dt), fight = g.phase !== 'prep';
+    if (n >= 0 && fight) sfx.beat(n % BEAT.whole === 0);
+    beat.vis = clamp(beat.vis + (fight ? dt / 0.4 : -dt / 0.6), 0, 1);
   }
 
   if (g.trans) {

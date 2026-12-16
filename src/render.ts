@@ -32,7 +32,7 @@ function flameRing(c: Ctx, x: number, y: number, rx: number, ry: number, total: 
     const a = -Math.PI / 2 + i * Math.PI * 2 / total;
     const fx = Math.round(x + Math.cos(a) * rx), fy = Math.round(y + Math.sin(a) * ry);
     if (i >= alive) { rect(c, fx - 1, fy, 2, 1, '#4a3a22'); continue; }
-    const f = beat.on ? Math.round(2.4 * land()) : Math.floor(t / 150 + i * 2.3) % 3 === 0 ? 1 : 0; // 輪流跳一下；節拍試作是整圈一起在拍上竄高
+    const f = beat.on && beat.vis > 0 ? Math.round(2.4 * land()) : Math.floor(t / 150 + i * 2.3) % 3 === 0 ? 1 : 0; // 輪流跳一下；節拍試作是整圈一起在拍上竄高
     rect(c, fx - 1, fy - 2 - f, 2, 3 + f, '#ffa733');
     rect(c, fx - 1, fy, 2, 1, '#ffe9a8');
   }
@@ -40,14 +40,14 @@ function flameRing(c: Ctx, x: number, y: number, rx: number, ry: number, total: 
 
 // ───────────── 節拍試作：跟著拍子動 ─────────────
 /** 剛落地時是 1，很快退到 0 */
-const land = () => Math.max(0, 1 - beatPhase() / 0.35);
+const land = () => beat.vis * Math.max(0, 1 - beatPhase() / 0.35);
 /** 跳起的高度：一拍一個拋物線，正好在拍上落地，看得出什麼時候會到 */
-const hopY = (h: number, shift = 0) => { const u = beatPhase(shift); return 4 * u * (1 - u) * h; };
+const hopY = (h: number, shift = 0) => { const u = beatPhase(shift); return 4 * u * (1 - u) * h * beat.vis; };
 /** 以腳底為準：往上跳、落地時壓扁一下。畫完要 c.restore() */
 function pushHop(c: Ctx, x: number, foot: number, h: number, shift = 0) {
   c.save();
-  if (!beat.on) return;
-  const k = 0.16 * Math.max(0, 1 - beatPhase(shift) / 0.2);
+  if (!beat.on || beat.vis <= 0) return;
+  const k = beat.vis * 0.16 * Math.max(0, 1 - beatPhase(shift) / 0.2);
   rect(c, x - 5, foot - 1, 10, 2, 'rgba(0,0,0,0.3)');
   c.translate(x, foot - hopY(h, shift)); c.scale(1 + k, 1 - k); c.translate(-x, -foot);
 }
@@ -273,10 +273,10 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.beginPath(); c.arc(kx, ky, auraR(), 0, Math.PI * 2); c.stroke();
   c.globalAlpha = 1;
 
-  if (beat.on) {
+  if (beat.on && beat.vis > 0) {
     // 一圈從聖棺往外擴，碰到光環的邊就是落拍
     const u = beatPhase();
-    c.globalAlpha = 0.1 + 0.4 * u; c.lineWidth = 1;
+    c.globalAlpha = (0.1 + 0.4 * u) * beat.vis; c.lineWidth = 1;
     c.beginPath(); c.arc(kx, ky, 12 + (auraR() - 12) * u, 0, Math.PI * 2); c.stroke();
     c.globalAlpha = 1;
   }
