@@ -234,7 +234,9 @@ export const LAVA = { dmg: 1, first: 0.2, tick: 0.7, inv: 0.25 };
 export const LAMP_GLOW = 3.2;
 
 /** 打完一間房，隔多久跳出結算畫面（讓最後一擊看得清楚） */
-export const CLEAR_DELAY = 0.7;
+export const CLEAR_DELAY = 0.3;
+/** 最後一擊的慢動作：win、lose 各演幾秒（真實時間）；速度從 from 倍慢慢回到 to 倍 [佔位] */
+export const FINISH = { win: 1.2, lose: 1.5, from: 0.1, to: 0.35 };
 /** 敗北演出：字樣幾秒後開始轉黑、轉黑花多久、全黑後停多久才進結算 */
 export const DEATH = { hold: 1.1, fade: 0.9, black: 0.5 };
 

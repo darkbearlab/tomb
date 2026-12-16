@@ -61,5 +61,7 @@ export const sfx = {
   // 每四拍一聲遠遠的喪鐘
   toll: () => { beep(311, 1.3, 'sine', 0.016); beep(742, 0.7, 'sine', 0.006); },
   onBeat: () => beep(620, 0.06, 'triangle', 0.05, 60),
+  // 最後一擊：一聲被拉長的低鳴
+  finish: (win: boolean) => { beep(win ? 330 : 200, 1.0, 'triangle', 0.09, win ? -190 : -140); beep(win ? 120 : 90, 0.5, 'square', 0.05, -50); buzz(50); },
   over: () => { beep(220, 0.3, 'sawtooth', 0.07, -120); beep(110, 0.6, 'sawtooth', 0.07, -60, 0.3); },
 };

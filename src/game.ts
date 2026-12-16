@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, LAVA, TEST, TESTROOM_KEY, type SizeK, type RTag, COFFIN_DMG, coffinDmg } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, ONLY, type PatternId, PRECISE, THREAT, WAVE, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, type SizeK, type RTag, COFFIN_DMG, coffinDmg } from './config';
 import { input, layout } from './input';
 import { sfx } from './audio';
 import { DX, DY, snap8, clamp, view, viewport } from './view';
@@ -79,6 +79,9 @@ export const G = {
   trans: null as null | { t: number; to: number; out: Dir4; via: Dir4; done: boolean; bx: number; by: number },
   carry: null as null | { x: number; y: number; horiz: boolean }, // 抬棺動畫中聖棺的位置和擺向
   overWhy: '', overWord: '', endT: 0,
+  /** 最後一擊的慢動作。t 演了幾秒（真實時間）、s 慢動作裡過了幾秒；演完後留著，讓敗北畫面維持倒下的樣子 */
+  finish: null as null | { k: 'win' | 'saint' | 'coffin'; t: number; s: number; why: string; done: boolean },
+  lastKill: { x: 0, y: 0, vx: 0, vy: 0, r: 6, col: '#fff' }, // 最後倒下的敵人，慢動作裡畫牠飛出去
   stat: newStat(),   // 這間房這一場戰鬥的數據
   clearT: 0,         // 打完後倒數幾秒跳出結算畫面
   lavaT: 0,          // 站在岩漿上：距離下一次受傷還有幾秒（不在岩漿上時是 -1）
@@ -190,7 +193,7 @@ const addFx = (k: Fx['k'], x: number, y: number, life: number, r = 8, col = '#ff
 
 function resetRoomState() {
   G.enemies = []; G.projs = []; G.fx = []; G.warn = []; G.pools = [];
-  G.bullet = 0; G.hitstop = 0; G.gapOn = false; G.prompt = '';
+  G.bullet = 0; G.hitstop = 0; G.gapOn = false; G.prompt = ''; G.finish = null;
   const p = G.p;
   p.st = 'idle'; p.step = 0; p.buf = 0; p.inv = 0; p.dashCd = 0; p.holdT = 0; p.endAt = -9;
   p.stagT = 0; p.emp = 0; p.mendT = 0; p.kx = 0; p.ky = 0;
@@ -493,8 +496,34 @@ const MODES: Record<string, ModeHooks> = {
 };
 
 function gameOver(why: string) {
-  if (G.screen === 'dying' || G.screen === 'over') return; // 已經在演了，不要重複觸發
-  MODES[G.mode].defeat(why);
+  if (G.finish || G.screen === 'dying' || G.screen === 'over') return; // 已經在演了，不要重複觸發
+  startFinish(why.includes('聖棺') ? 'coffin' : 'saint', why);
+}
+
+/** 最後一擊：整個世界放慢，演完才進結算或敗北畫面。這段期間誰都不會再受傷，也不收操作 */
+function startFinish(k: 'win' | 'saint' | 'coffin', why = '') {
+  G.finish = { k, t: 0, s: 0, why, done: false };
+  G.bullet = 0; G.prompt = ''; G.banner.t = 0;
+  G.shake = Math.max(G.shake, 0.2);
+  sfx.finish(k === 'win');
+}
+function finishTick(dt: number) {
+  const f = G.finish!, win = f.k === 'win', T = win ? FINISH.win : FINISH.lose;
+  f.t += dt;
+  const k = Math.min(1, f.t / T), s = dt * (FINISH.from + (FINISH.to - FINISH.from) * k * k);
+  f.s += s;
+  // 不收操作：已經揮出去的動作會慢慢做完，但不能再移動或出招
+  input.dir = -1; input.aP = input.bP = false;
+  G.p.buf = 0; G.p.inv = Math.max(G.p.inv, 0.01);
+  G.now += s;
+  if (f.k !== 'saint') updatePlayer(s);
+  updateCam(dt);
+  updateEnemies(s); updateProjs(s);
+  for (const x of G.fx) x.t += s;
+  G.fx = G.fx.filter(x => x.t < x.life);
+  if (f.t < T) return;
+  f.done = true;
+  if (win) { G.finish = null; endCombat(); } else MODES[G.mode].defeat(f.why);
 }
 
 const addStat = (k: keyof Stat, v: number) => { G.stat[k] += v; G.run!.stats[k] += v; };
@@ -675,6 +704,7 @@ const B_KITS: Record<BKind, {
 /** 回傳 true = 這次攻擊被用掉了（打中或被擋下）；false = 沒打到，攻擊繼續存在 */
 /** push：打中時把玩家推開幾像素（負數＝往來源拉過去）。0 就只是原本的小退一步 */
 function hurtPlayer(dmg: number, fromX: number, fromY: number, push = 0): boolean {
+  if (G.finish) return false;
   const p = G.p;
   const r = B_KITS[saint().b].onHit(dmg, fromX, fromY);
   if (r) return r === 'block';
@@ -696,6 +726,7 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number, push = 0): boolea
 }
 
 function hurtCoffin(dmg: number) {
+  if (G.finish) return;
   G.run!.coffin -= dmg; addStat('coffinHurt', dmg);
   G.coffinFlash = 0.25; G.shake = Math.max(G.shake, 0.12);
   { const c = cpos(); addFx('spark', c.x, c.y - 14, 0.3, 9, '#ffb347'); }
@@ -717,6 +748,7 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
   addFx('spark', e.x, e.y, 0.15, 6, '#fff');
   if (e.hp <= 0) {
     sfx.kill(); addStat('kills', 1);
+    { const m = Math.hypot(kx, ky) || 1, v = Math.max(90, kb); G.lastKill = { x: e.x, y: e.y, vx: kx / m * v, vy: ky / m * v, r: EDEF[e.t].r, col: EDEF[e.t].col }; }
     addFx('ring', e.x, e.y, 0.25, 12, EDEF[e.t].col);
     const { rw, rh } = dims();
     const r = Math.random();
@@ -1343,7 +1375,7 @@ function updateFlow(dt: number) {
       if (!G.gapOn) { G.gapOn = true; G.gap = WAVE.gap; setWarn(G.waves[G.waveIdx + 1]); banner('援軍接近', 1.2); }
       G.gap -= dt;
       if (G.gap <= 0) { G.gapOn = false; G.warn = []; G.waveIdx++; spawnWave(G.waves[G.waveIdx]); }
-    } else endCombat();
+    } else startFinish('win');
   } else if (G.phase === 'prep') prepTick();
 }
 
@@ -1689,8 +1721,8 @@ export function update(dt: number) {
 
   // 拍子一直走，打擊停頓也不停；開選單才會停。只有戰鬥中聽得到；打完放慢、變弱，剩燭火和影子微微起伏
   if (beat.on) {
-    const fight = g.phase !== 'prep', n = beatTick(fight ? dt : dt * BEAT.calmRate);
-    if (n >= 0 && fight) {
+    const fight = g.phase !== 'prep', n = beatTick(g.finish ? dt * 0.3 : fight ? dt : dt * BEAT.calmRate);
+    if (n >= 0 && fight && !g.finish) {
       sfx.heart(n % BEAT.whole === 0, clamp(g.run!.coffin / coffinMax(), 0, 1), clamp(desecration(g.run!) / BEAT.dimDes, 0, 1));
       if (n % (BEAT.whole * 4) === 0) sfx.toll();
     }
@@ -1722,7 +1754,7 @@ export function update(dt: number) {
   if (g.phase === 'prep') {
     if (input.selectP) { g.mapPick = null; g.screen = 'map'; return; }
     if (input.startP) { openMenu(); return; }
-  } else if (input.startP || input.selectP) { openMenu(); return; }
+  } else if (!g.finish && (input.startP || input.selectP)) { openMenu(); return; }
 
   if (g.shake > 0) g.shake -= dt;
   if (g.coffinFlash > 0) g.coffinFlash -= dt;
@@ -1733,6 +1765,7 @@ export function update(dt: number) {
     if (beat.on && input.bP) beat.bT = beat.t;
     return;
   }
+  if (g.finish) { finishTick(dt); return; }
 
   g.now += dt;
   const edt = dt * (g.bullet > 0 ? PLAYER.bulletScale : 1);
@@ -1740,11 +1773,11 @@ export function update(dt: number) {
 
   updatePlayer(dt);
   updateCam(dt);
-  if (g.screen !== 'play') return;
+  if (g.screen !== 'play' || g.finish) return;
   updateEnemies(edt);
-  if (g.screen !== 'play') return;
+  if (g.screen !== 'play' || g.finish) return;
   updateProjs(edt);
-  if (g.screen !== 'play') return;
+  if (g.screen !== 'play' || g.finish) return;
   updateFlow(dt);
   for (const f of g.fx) f.t += dt;
   g.fx = g.fx.filter(f => f.t < f.life);

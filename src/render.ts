@@ -1,4 +1,4 @@
-import { CARRY, DEATH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES } from './config';
+import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES } from './config';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
 import { input, layout, stickState, stickVis, padActive } from './input';
 import { G, cur, dims, doorPos, interactables, COFFIN_R, auraR, miracleNeed, relicRows, menuGeom, MENU_TABS,
@@ -510,7 +510,13 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     rect(c, p.x - 5 - DX[p.ddir] * 10, p.y - 6 - DY[p.ddir] * 10, 10, 12, 'rgba(120,200,255,0.35)');
     rect(c, p.x - 5 - DX[p.ddir] * 20, p.y - 6 - DY[p.ddir] * 20, 10, 12, 'rgba(120,200,255,0.18)');
   }
-  if (!blink) {
+  const fin = G.finish;
+  if (fin?.k === 'saint') {
+    // 聖人倒下：慢慢往一側倒，之後的敗北畫面也維持躺著
+    const k = Math.min(1, fin.t / (FINISH.lose * 0.75)), e = k * k * (3 - 2 * k);
+    c.save(); c.translate(p.x, p.y + 6); c.rotate(e * Math.PI / 2 * (DX[p.dir] < 0 ? 1 : -1));
+    rect(c, -5, -12, 10, 12, fin.t < 0.12 ? '#fff' : saint().col); c.restore();
+  } else if (!blink || fin) {
     pushSink(c, p.x, p.y + 6, 0.3);
     const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : p.st === 'stagger' ? '#6b6680' : saint().col;
     if (empowered()) { // 強化型態：身上有一圈光
@@ -588,12 +594,44 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     c.globalAlpha = 1;
   }
 
+  if (fin) drawFinish(c, rw, rh, kx, ky);
+
   // 整備階段：標出可以互動的地方
   if (G.phase === 'prep') {
     const bob = Math.round(Math.sin(performance.now() / 200) * 1.5);
     for (const it of interactables()) rect(c, it.x - 1, it.y - (it.kind === 'coffin' ? 20 : 14) + bob, 3, 3, '#ffe9a8');
   }
   void COFFIN_R;
+}
+
+/** 最後一擊的慢動作：四周壓暗，只留下那一擊的地方；敵人飛出去散掉、或聖棺的燭火冒煙 */
+function drawFinish(c: Ctx, rw: number, rh: number, kx: number, ky: number) {
+  const f = G.finish!, T = f.k === 'win' ? FINISH.win : FINISH.lose, k = Math.min(1, f.t / T);
+  const v = G.lastKill, go = (1 - Math.pow(0.002, f.s)) / 6.2; // 和被擊退同一個衰減
+  const x = f.k === 'win' ? v.x + v.vx * go : f.k === 'saint' ? G.p.x : kx, y = f.k === 'win' ? v.y + v.vy * go : f.k === 'saint' ? G.p.y : ky;
+  // 勝利的話最後亮回來，接得上結算；敗北就一直暗著
+  const a = 0.62 * Math.min(1, f.t / 0.15) * (f.k === 'win' ? Math.min(1, (1 - k) / 0.25) : 1);
+  const g = c.createRadialGradient(x, y, 22, x, y, 92);
+  g.addColorStop(0, 'rgba(4,3,8,0)'); g.addColorStop(1, `rgba(4,3,8,${a})`);
+  c.fillStyle = g; c.fillRect(0, 0, rw, rh);
+  if (f.k === 'win') {
+    c.save(); c.translate(x, y); c.rotate(k * 0.9 * (v.vx < 0 ? -1 : 1));
+    if (k < 0.55) rect(c, -v.r, -v.r, v.r * 2, v.r * 2, f.t < 0.1 ? '#fff' : v.col);
+    else {
+      // 後半散成四塊淡掉
+      const q = (k - 0.55) / 0.45, o = v.r / 2 + q * 7, w = v.r * (1 - q * 0.6);
+      c.globalAlpha = 1 - q;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) rect(c, sx * o - w / 2, sy * o - w / 2, w, w, v.col);
+    }
+    c.restore();
+  } else if (f.k === 'coffin') {
+    // 最後的燭火熄了，一縷一縷的煙往上飄
+    for (let i = 0; i < 7; i++) {
+      const u = (k * 1.5 + i * 0.37) % 1, sx = kx + (i - 3) * 2.6 + Math.sin(u * 6 + i) * 2;
+      c.globalAlpha = 0.55 * (1 - u); rect(c, sx - 1, ky - 8 - u * 26, 2 + u * 2, 3 + u * 2, '#b9b4c4');
+    }
+    c.globalAlpha = 1;
+  }
 }
 
 /** 聖物圖示：洗滌過是金色，沒洗過是帶詛咒的紫色 */
