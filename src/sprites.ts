@@ -4,7 +4,7 @@ type Ctx = CanvasRenderingContext2D;
 
 export const CELL = 32, FOOT = 30;
 /** 體格比較大的敵人用比較大的格子（腳底一樣在倒數第 2 列） */
-const SIZE: Record<string, number> = { defiler: 40 };
+const SIZE: Record<string, number> = { defiler: 56 };
 const R2 = { walk: 0, attack: 1 };
 const ROWS: Record<string, Record<string, number>> = Object.fromEntries(['grunt', 'defiler', 'spitter', 'bat', 'bomber'].map(t => [t, R2]));
 const off = new URLSearchParams(location.search).has('blocks');

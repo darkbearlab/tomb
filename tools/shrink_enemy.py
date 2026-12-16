@@ -14,7 +14,8 @@ for i in range(n):
     g = s.crop((i * C, 0, (i + 1) * C, C)).resize((w, w), Image.BOX)
     a = g.getchannel('A').point(lambda v: 255 if v > ALPHA else 0)
     body = ImageEnhance.Color(g.convert('RGB')).enhance(SAT).quantize(COLORS).convert('RGB'); body.putalpha(a)
-    ox, oy = (CELL - w) // 2, CELL - 1 - w  # 底部留一列給外框
+    bb = a.getbbox() or (0, 0, w, w)
+    ox, oy = (CELL - w) // 2, CELL - 2 - bb[3]  # 腳底放在倒數第 2 列（底下留一列給外框）；人比格子高時只會切掉上面的空白
     m = Image.new('L', (CELL, CELL)); m.paste(a, (ox, oy))
     cell = Image.new('RGBA', (CELL, CELL)); cell.paste(OUTLINE, (0, 0, CELL, CELL), m.filter(ImageFilter.MaxFilter(3)))
     cell.alpha_composite(body, (ox, oy))
