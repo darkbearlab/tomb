@@ -49,12 +49,12 @@ const floor = document.createElement('canvas'); floor.width = W; floor.height = 
 
 // ───── 狀態 ─────
 type Death = 'fade' | 'burst' | 'sink' | 'ash' | 'gore';
-const DEATHS: [Death, string][] = [['fade', '消散（往上飄散）'], ['burst', '噴濺（碎成像素灑一地）'], ['sink', '震動下沉（沉進地板）'], ['ash', '化灰（變黑崩落，被風吹走）'], ['gore', '腰斬（斷成兩截、肉塊拖著血飛出）']];
+const DEATHS: [Death, string][] = [['fade', '消散（往上飄散）'], ['burst', '噴濺（碎成像素灑一地）'], ['sink', '震動下沉（沉進地板）'], ['ash', '化灰（變黑崩落，被風吹走）'], ['gore', '腰斬（上半身平飛、兩截壓扁、肉塊拖著血）']];
 interface P { x: number; y: number; vx: number; vy: number; r: number; g: number; b: number; a: number; t0: number; gy: number; land?: boolean; ember?: boolean; ry: number }
 interface Enemy { x: number; y: number; right: boolean; ph: number; dead: null | { k: Death; t: number; f: Frame; parts: P[]; gore?: Gore } }
 /** 腰斬用：斷開的兩截（像素相對於轉軸）、飛出去的肉塊 */
 interface Bit { x: number; y: number; r: number; g: number; b: number; t0: number; off?: boolean }
-interface Piece { bits: Bit[]; x: number; y: number; vx: number; vy: number; ang: number; va: number; gy: number; land: boolean; fly: boolean; trail: number }
+interface Piece { bits: Bit[]; x: number; y: number; vx: number; vy: number; ang: number; va: number; gy: number; land: boolean; fly: boolean; trail: number; sq?: number; lt?: number }
 interface Gore { half: Piece[]; chunks: Piece[]; dir: number }
 const homes: [number, number, boolean][] = [[36, 50, true], [130, 46, false], [58, 96, true], [114, 98, false], [26, 84, true]];
 const enemies: Enemy[] = homes.map(([x, y, r], i) => ({ x, y, right: r, ph: i * 0.37, dead: null }));
@@ -175,7 +175,7 @@ function mkGore(e: Enemy, f: Frame, dir: number): Gore {
     (p.y < cut ? up : lo).push(b);
   }
   const half: Piece[] = [
-    { bits: up, x: e.x, y: e.y + cut, vx: dir * rand(28, 42), vy: -rand(55, 75), ang: 0, va: dir * rand(7, 10), gy: e.y + rand(-2, 3), land: false, fly: true, trail: 0 },
+    { bits: up, x: e.x, y: e.y + cut, vx: dir * rand(45, 60), vy: -rand(18, 26), ang: 0, va: 0, gy: e.y + rand(-2, 3), land: false, fly: true, trail: 0 },
     { bits: lo.map(b => ({ ...b, y: b.y + cut })), x: e.x, y: e.y, vx: 0, vy: 0, ang: 0, va: 0, gy: e.y, land: true, fly: false, trail: 0 }, // 下半身：轉軸在腳底
   ];
   // 飛出去的肉塊：從身上隨便抓幾個顏色排成一小條
@@ -189,10 +189,10 @@ function mkGore(e: Enemy, f: Frame, dir: number): Gore {
   return { half, chunks, dir };
 }
 function drawPiece(p: Piece, t: number, D: { parts: P[] }, dissolve: boolean, dt: number) {
-  const ca = Math.cos(p.ang), sa = Math.sin(p.ang);
+  const ca = Math.cos(p.ang), sa = Math.sin(p.ang), sq = p.sq ?? 0, kx = 1 + 0.5 * sq, ky = 1 - 0.7 * sq; // sq：壓扁的程度（0～1）
   for (const b of p.bits) {
     if (b.off) continue;
-    const wx = p.x + ca * b.x - sa * b.y, wy = p.y + sa * b.x + ca * b.y;
+    const bx = b.x * kx, by = b.y * ky, wx = p.x + ca * bx - sa * by, wy = p.y + sa * bx + ca * by;
     if (dissolve && t > b.t0) { // 瓦解：這一顆變成血滴掉下去
       b.off = true;
       if (Math.random() < 0.6) blood(D, wx, wy, rand(-15, 15) + p.vx * 0.3, rand(-25, 5), p.gy + rand(-2, 3));
@@ -203,8 +203,8 @@ function drawPiece(p: Piece, t: number, D: { parts: P[] }, dissolve: boolean, dt
   if (p.fly && !p.land) {
     p.vy += 260 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.ang += p.va * dt;
     p.trail -= dt; if (p.trail <= 0) { p.trail = 0.015; blood(D, p.x, p.y, p.vx * 0.1, p.vy * 0.1, p.gy + rand(-1, 2)); } // 拖著血
-    if (p.y >= p.gy && p.vy > 0) { if (p.vy > 70) { p.vy *= -0.25; p.vx *= 0.5; p.va *= 0.4; } else { p.land = true; p.y = p.gy; } }
-  } else if (p.fly) { p.vx *= Math.pow(0.02, dt); p.x += p.vx * dt; } // 落地後滑一小段
+    if (p.y >= p.gy && p.vy > 0) { if (p.vy > 70 && p.va !== 0) { p.vy *= -0.25; p.vx *= 0.5; p.va *= 0.4; } else { p.land = true; p.y = p.gy; p.lt = 0; } }
+  } else if (p.fly) { p.vx *= Math.pow(0.02, dt); p.x += p.vx * dt; if (p.lt !== undefined && p.va === 0) { p.lt += dt; p.sq = Math.min(1, p.lt / 0.12); } } // 落地後滑一小段；斷成的兩截落地就壓扁
 }
 function drawGore(e: Enemy, dt: number) {
   const D = e.dead!, G = D.gore!, t = D.t, f = D.f;
@@ -224,7 +224,7 @@ function drawGore(e: Enemy, dt: number) {
   c.globalAlpha = 1;
   // 下半身：愣一下才往後倒
   const lo = G.half[1], k = Math.min(1, Math.max(0, (t - 0.35) / 0.35));
-  lo.ang = -G.dir * k * k * 1.45;
+  lo.sq = k * k; // 不倒下，直接往下壓扁
   drawPiece(lo, t, D, true, dt);
   drawPiece(G.half[0], t, D, true, dt);
   for (const ch of G.chunks) drawPiece(ch, t, D, false, dt);
