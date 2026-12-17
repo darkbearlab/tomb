@@ -1,7 +1,7 @@
 import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
 import { STORY, ENDING, TUT_HINTS } from './story';
 import { tilesReady, drawGround, wallRows, drawDoor, spr, type WallRow } from './tiles';
-import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, hasSaint, drawSaint, walkBeat, saintAnimLen, saintHit } from './sprites';
+import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, hasSaint, drawSaint, drawSaintShadow, walkBeat, saintAnimLen, saintHit } from './sprites';
 import { drawDecals, drawDeaths } from './gore';
 import type { Enemy } from './game';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
@@ -108,19 +108,28 @@ const desK = () => G.run ? clampN(desecration(G.run) / BEAT.swayDes, 0, 1) : 0;
 const swayAmt = () => !G.run ? 1 : cur().lit ? BEAT.swayLit : BEAT.swayMin + (BEAT.swayMax - BEAT.swayMin) * desK();
 /** 東西被棺上的燭光照出的影子：永遠背向聖棺，像鐘擺一樣左右擺，擺到盡頭時最長 */
 /** sprite 的影子：把這一格的剪影（腳邊收窄）轉到背向聖棺的方向、壓扁貼在地上。角度和長度跟色塊的影子一樣會擺 */
-function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
-  const d0 = EDEF[e.t], x = e.x, y = e.y + d0.r, d = Math.hypot(x - kx, y - ky);
-  if (d0.fly) { c.save(); c.globalAlpha = 0.35; c.fillStyle = '#08060e'; c.beginPath(); c.ellipse(x, y, 6, 2, 0, 0, Math.PI * 2); c.fill(); c.restore(); return; } // 飛的：影子離開身體，地上一團就好
+/** sprite 的投影：剪影從腳底 (x, y) 往背向聖棺的方向倒在地上；draw 在 (0, 0) 腳底、朝右畫剪影 */
+function projShadow(c: Ctx, x: number, y: number, right: boolean, kx: number, ky: number, amt: number, draw: (c: Ctx) => void) {
+  const d = Math.hypot(x - kx, y - ky);
   if (d < 6) return;
-  const fr = frameOf(e.t, ...animOf(e, d0)); if (!fr) return;
   const a = Math.atan2(y - ky, x - kx) + sway() * 0.42 * amt, L = 1 + 0.9 * amt * (beat.vis * BEAT.swayFloor + (1 - BEAT.swayFloor) * stretch());
-  const k = Math.min(1.2, 0.35 + d / 70) * L * 0.8, ux = Math.cos(a), uy = Math.sin(a), sx = facingOf(e) ? 1 : -1;
+  const k = Math.min(1.2, 0.35 + d / 70) * L * 0.8, ux = Math.cos(a), uy = Math.sin(a), sx = right ? 1 : -1;
   c.save(); c.globalAlpha = 0.45;
   c.translate(x, y); c.transform(-uy * sx, ux * sx, -ux * k, -uy * k, 0, 0);
-  c.drawImage(fr.taper, -fr.cell / 2, -fr.foot);
+  draw(c);
   c.restore();
-  c.save(); c.globalAlpha = 0.3; c.fillStyle = '#08060e'; c.beginPath(); c.ellipse(x, y, 5, 1.6, 0, 0, Math.PI * 2); c.fill(); c.restore(); // 腳下接地的一小團
 }
+function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
+  const d0 = EDEF[e.t]; if (d0.fly) return; // 飛的：影子離開身體，只有地上一團（footAO）
+  const fr = frameOf(e.t, ...animOf(e, d0)); if (!fr) return;
+  projShadow(c, e.x, e.y + d0.r, facingOf(e), kx, ky, amt, x => x.drawImage(fr.taper, -fr.cell / 2, -fr.foot));
+}
+/** 腳底的環境陰影：每個人腳下一塊更深的橢圓，不跟拍子、一直都在 */
+function footAO(c: Ctx, x: number, y: number, rx: number, a = 0.55) {
+  c.save(); c.globalAlpha = a; c.fillStyle = '#050309'; c.beginPath(); c.ellipse(x, y, rx, Math.max(1.5, rx * 0.36), 0, 0, Math.PI * 2); c.fill(); c.restore();
+}
+/** 這一格聖徒用哪個動作：影子和本體要同一格（saintAnim 會記移動，一格只能算一次） */
+let saintNow: [string, number, boolean] | null = null;
 /** 還沒點亮的房間：整間壓暗，放了蠟燭的點周圍留一圈亮的 */
 // 先畫在小畫布上：整片壓暗再挖掉每一圈（圈和圈重疊的地方也是亮的；以前用 evenodd，重疊處會變回暗的）
 let shadeCv: HTMLCanvasElement | null = null, shadeKey = '';
@@ -415,7 +424,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   for (const d of Object.keys(room.doors) as Dir4[]) layer.push([d === 'n' ? TILE : d === 's' ? rh : doorPos(d, rw, rh).y + TILE, 1, () => {
     const p = doorPos(d, rw, rh);
     const horiz = d === 'n' || d === 's';
-    const w = horiz ? TILE * 2 : TILE, h = horiz ? TILE : TILE * 2;
+    const w = horiz ? TILE * 3 : TILE, h = horiz ? TILE : TILE * 3;
     const to = G.run!.rooms[room.doors[d]!];
     if (art) drawDoor(c, d, to.opened, rw, rh);
     else {
@@ -553,12 +562,20 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   if (beat.on && beat.vis > 0) {
     const amt = swayAmt();
     c.fillStyle = 'rgba(8,6,14,0.4)';
-    castShadow(c, G.p.x, G.p.y + 5, 9, kx, ky, 11, amt);
+    if (hasSaint(saint().id) && G.p.st !== 'ghost') { const sa = saintNow = saintAnim(G.p); projShadow(c, G.p.x, G.p.y + 6, sa[2], kx, ky, amt, x => drawSaintShadow(x, saint().id, sa[0], sa[1])); }
+    else castShadow(c, G.p.x, G.p.y + 5, 9, kx, ky, 11, amt);
     for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn' && e.hp > 0) {
       if (hasSprite(e.t)) spriteShadow(c, e, kx, ky, amt); else castShadow(c, e.x, e.y + EDEF[e.t].r - 1, EDEF[e.t].r * 1.7, kx, ky, 11, amt);
     }
     const h = !!(G.carry && G.carry.horiz), w = 4, sx = sway() * 4 * amt;
     c.beginPath(); c.ellipse(kx + sx, ky + 3, (h ? 11 : 7) + w, (h ? 7 : 11) + w * 0.8, 0, 0, Math.PI * 2); c.fill();
+  }
+  // 腳底的環境陰影（投影之上、角色之下）
+  if (G.p.st !== 'ghost') footAO(c, G.p.x, G.p.y + 6, 7);
+  for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn' && e.hp > 0) {
+    const d0 = EDEF[e.t];
+    if (d0.fly) footAO(c, e.x, e.y + d0.r, 6, 0.35);
+    else footAO(c, e.x, e.y + d0.r, hasSprite(e.t) ? (e.t === 'defiler' ? 10 : 7) : d0.r * 1.1);
   }
 
   // 聖棺
@@ -701,7 +718,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, p.x - 8, p.y - 9, 16, 18, '#e0a0ff'); c.globalAlpha = 1;
     }
     if (p.st === 'ghost') c.globalAlpha = 0.45;
-    if (hasSaint(saint().id)) { const [an, f, right] = saintAnim(p); drawSaint(c, saint().id, an, f, p.x, p.y + 6, right, p.cueT > 0 ? 'white' : p.st === 'stagger' ? 'gray' : undefined); }
+    if (hasSaint(saint().id)) { const [an, f, right] = saintNow ?? saintAnim(p); saintNow = null; drawSaint(c, saint().id, an, f, p.x, p.y + 6, right, p.cueT > 0 ? 'white' : p.st === 'stagger' ? 'gray' : undefined); }
     else rect(c, p.x - 5, p.y - 6, 10, 12, col);
     c.globalAlpha = 1;
     if (p.st === 'ghost') { c.strokeStyle = '#e0a0ff'; c.lineWidth = 1; c.strokeRect(p.x - 7.5, p.y - 8.5, 15, 17); }

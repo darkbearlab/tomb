@@ -36,11 +36,11 @@ export type SizeK = 'S' | 'M' | 'T' | 'L';
 // budget：這間房一波敵人的預算（每種敵人有自己的 cost，抽到預算用完為止）
 /** cost：點亮這間房要幾根蠟燭，也是房間裡蠟燭點的數量（每個點放一根，全部放滿才算點亮） */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number; budget: number }> = {
-  // 格數含外牆，寬高都要偶數（門在正中間佔兩格）。一格 20 px
-  S: { w: 8, h: 6, cost: 1, base: 2, budget: 10 },   // 小 160×120：在熱區裡置中
-  M: { w: 10, h: 8, cost: 2, base: 3, budget: 14 },  // 中 200×160：熱區的高度
-  T: { w: 8, h: 12, cost: 2, base: 3, budget: 14 },  // 直長 160×240：往熱區下方延伸
-  L: { w: 16, h: 14, cost: 3, base: 5, budget: 22 }, // 大 320×280：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
+  // 格數含外牆，寬高都是單數：門在正中間佔三格，聖棺放正中間那格，和門對齊。一格 20 px
+  S: { w: 9, h: 7, cost: 1, base: 2, budget: 10 },   // 小 180×140：在熱區裡置中
+  M: { w: 11, h: 7, cost: 2, base: 3, budget: 14 },  // 中 220×140：熱區的寬度
+  T: { w: 9, h: 11, cost: 2, base: 3, budget: 14 },  // 直長 180×220：往熱區下方延伸
+  L: { w: 17, h: 15, cost: 3, base: 5, budget: 22 }, // 大 340×300：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
 };
 
 /**

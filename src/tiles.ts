@@ -63,11 +63,11 @@ function fullRows(room: Room, w: number, h: number): string[] {
   for (const d of Object.keys(room.doors) as Dir4[]) for (const [x, y] of doorCells(d, w, h)) rows[y][x] = 'D';
   return rows.map(r => r.join(''));
 }
-/** 門佔的兩格（房間寬高都是偶數，門在正中間） */
+/** 門佔的三格（房間寬高都是單數，門在正中間） */
 export function doorCells(d: Dir4, w: number, h: number): [number, number][] {
-  const mx = w / 2, my = h / 2;
-  return d === 'n' ? [[mx - 1, 0], [mx, 0]] : d === 's' ? [[mx - 1, h - 1], [mx, h - 1]]
-    : d === 'w' ? [[0, my - 1], [0, my]] : [[w - 1, my - 1], [w - 1, my]];
+  const mx = (w - 1) / 2, my = (h - 1) / 2, k = [-1, 0, 1];
+  return d === 'n' ? k.map(i => [mx + i, 0]) : d === 's' ? k.map(i => [mx + i, h - 1])
+    : d === 'w' ? k.map(i => [0, my + i]) : k.map(i => [w - 1, my + i]);
 }
 
 /** 鄰居遮罩：N1 E2 S4 W8，斜角只在兩邊的正向都連著時才算 */
@@ -107,7 +107,7 @@ function build(room: Room, rw1: number, rh1: number, keep: (x: number, y: number
   const inner = (x: number, y: number) => x > 0 && y > 0 && x < w - 1 && y < h - 1;
   // [x, y, 名字, 同一列裡的先後, 錨點 x]
   const objs: [number, number, string, number, number][] = [];
-  const nd = !!room.doors.n, mx = w / 2;
+  const nd = !!room.doors.n, mx = (w - 1) / 2;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const ch = rows[y][x], bx = x * TILE + TILE / 2, by = (y + 1) * TILE;
     const fam = FAMILY[ch];
@@ -116,7 +116,7 @@ function build(room: Room, rw1: number, rh1: number, keep: (x: number, y: number
     if (ch === T_WALL) {
       // 北邊是高牆；東西牆在第 1 列往下降回一般高度
       let n: string;
-      if (y === 0) n = x === 0 ? 'north_cornerW' : x === w - 1 ? 'north_cornerE' : nd && x === mx - 2 ? 'north_endE' : nd && x === mx + 1 ? 'north_endW' : 'north_run';
+      if (y === 0) n = x === 0 ? 'north_cornerW' : x === w - 1 ? 'north_cornerE' : nd && x === mx - 2 ? 'north_endE' : nd && x === mx + 2 ? 'north_endW' : 'north_run';
       else if (y === 1 && x === 0) n = 'north_stepW';
       else if (y === 1 && x === w - 1) n = 'north_stepE';
       else {
@@ -176,10 +176,19 @@ export function drawGround(c: Ctx, room: Room, rw: number, rh: number, keep: (x:
 /** 牆、可破壞的牆和北牆的壁面，一列一張（要在 drawGround 之後、同一間房）。由北往南排好 */
 export function wallRows(): WallRow[] { return cache ? cache.rows : []; }
 
-/** 門：兩格寬的零件，錨點是兩格合起來的底邊正中 */
+/** 門：零件是兩格寬，門口是三格，所以切成三段（兩端原樣、中段拉長一格）再放大 K 倍 */
 export function drawDoor(c: Ctx, d: Dir4, open: boolean, rw: number, rh: number) {
   const name = `wide_${d.toUpperCase()}_${open ? 'open' : 'sealed'}`, s = S[name];
   if (!s) return;
-  const [x0, y0] = doorCells(d, rw / TILE, rh / TILE)[0];
-  spr(c, name, x0 * TILE + s.f[0] * TILE / 2, (y0 + s.f[1]) * TILE);
+  const [sx, sy, w, h] = s.r, [x0, y0] = doorCells(d, rw / TILE, rh / TILE)[0], R = Math.round;
+  if (d === 'n' || d === 's') {
+    // 左右各 6 px 是門柱，中間拉寬 16 px
+    const L = x0 * TILE, top = R((y0 + 1) * TILE - s.a[1] * K), cut = [0, 6, w - 6, w], dst = [0, 6, w + 10, w + 16];
+    for (let i = 0; i < 3; i++) c.drawImage(img, sx + cut[i], sy, cut[i + 1] - cut[i], h, L + R(dst[i] * K), top, R(dst[i + 1] * K) - R(dst[i] * K), R(h * K));
+  } else {
+    // 上面 8 px 是門楣、下面 12 px 是門檻，中間拉長 16 px
+    const left = R(x0 * TILE + TILE / 2 - s.a[0] * K), top = R((y0 + 3) * TILE - (s.a[1] + 16) * K);
+    const cut = [0, 8, h - 12, h], dst = [0, 8, h + 4, h + 16];
+    for (let i = 0; i < 3; i++) c.drawImage(img, sx, sy + cut[i], w, cut[i + 1] - cut[i], left, top + R(dst[i] * K), R(w * K), R(dst[i + 1] * K) - R(dst[i] * K));
+  }
 }

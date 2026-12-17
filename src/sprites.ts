@@ -113,14 +113,22 @@ export function faceRight(e: object, dx: number) {
 export const facingOf = (e: object) => facing.get(e) ?? true;
 
 /** 聖徒 sprite：public/saints/<id>.png＋.json（`tools/pack_saint.py` 打包）。每格一樣大、朝右，腳底在 (fx, fy)；anims 是各動作用哪幾格 */
-interface SaintSheet { img: HTMLImageElement; white: HTMLCanvasElement | null; gray: HTMLCanvasElement | null; ok: boolean; w: number; h: number; fx: number; fy: number; anims: Record<string, number[]>; hit: Record<string, number> }
+interface SaintSheet { img: HTMLImageElement; white: HTMLCanvasElement | null; gray: HTMLCanvasElement | null; taper: HTMLCanvasElement | null; ok: boolean; w: number; h: number; fx: number; fy: number; anims: Record<string, number[]>; hit: Record<string, number> }
 const saintSheets: Record<string, SaintSheet> = {};
 if (!off) for (const id of ['dash', 'guard']) {
-  const s: SaintSheet = { img: new Image(), white: null, gray: null, ok: false, w: 0, h: 0, fx: 0, fy: 0, anims: {}, hit: {} };
+  const s: SaintSheet = { img: new Image(), white: null, gray: null, taper: null, ok: false, w: 0, h: 0, fx: 0, fy: 0, anims: {}, hit: {} };
   saintSheets[id] = s;
   fetch(`saints/${id}.json`).then(r => r.json()).then(m => {
     Object.assign(s, m);
-    s.img.onload = () => { s.white = tint(s.img, '#fff', s.img.width, s.img.height); s.gray = tint(s.img, '#6b6680', s.img.width, s.img.height); s.ok = true; };
+    s.img.onload = () => { s.white = tint(s.img, '#fff', s.img.width, s.img.height); s.gray = tint(s.img, '#6b6680', s.img.width, s.img.height);
+      // 投影用：和敵人一樣是黑色剪影，腳邊只剩一半寬（以腳底 fx 為中心），往上 12 px 內漸漸恢復
+      const black = tint(s.img, '#08060e', s.img.width, s.img.height), tp = document.createElement('canvas'); tp.width = s.img.width; tp.height = s.img.height;
+      const tx = tp.getContext('2d')!;
+      for (let i = 0; i < s.img.width / s.w; i++) for (let y = 0; y < s.h; y++) {
+        const k = 0.5 + 0.5 * Math.min(1, Math.max(0, s.fy - y) / 12), x0 = i * s.w;
+        tx.drawImage(black, x0, y, s.w, 1, x0 + s.fx * (1 - k), y, s.w * k, 1);
+      }
+      s.taper = tp; s.ok = true; };
     s.img.src = `saints/${id}.png`;
   }).catch(() => {});
 }
@@ -128,6 +136,12 @@ export const hasSaint = (id: string) => !!saintSheets[id]?.ok;
 export const saintAnimLen = (id: string, anim: string) => saintSheets[id]?.anims[anim]?.length ?? 0;
 /** 攻擊動作的命中格（打出去、停頓製造打擊感的關鍵格）是第幾格；沒寫就當中間那格 */
 export const saintHit = (id: string, anim: string) => saintSheets[id]?.hit?.[anim] ?? Math.floor(saintAnimLen(id, anim) / 2);
+/** 聖徒一格的投影剪影：畫在 (0, 0) 是腳底、朝右（呼叫端先設好投影的變形） */
+export function drawSaintShadow(c: Ctx, id: string, anim: string, f: number) {
+  const s = saintSheets[id]; if (!s?.ok || !s.taper) return;
+  const list = s.anims[anim] ?? s.anims.walk, i = list[Math.max(0, Math.min(list.length - 1, f))];
+  c.drawImage(s.taper, i * s.w, 0, s.w, s.h, -s.fx, -s.fy, s.w, s.h);
+}
 /** 畫聖徒一格：(x, y) 是腳底；look = 'white' 閃白、'gray' 被震開 */
 export function drawSaint(c: Ctx, id: string, anim: string, f: number, x: number, y: number, right: boolean, look?: 'white' | 'gray') {
   const s = saintSheets[id]; if (!s?.ok) return;

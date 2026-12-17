@@ -167,7 +167,7 @@ function info() {
     lost ? `<div class="bad">✗ 有 ${lost} 格畫在門口（藍色虛線），進遊戲會變成地板</div>` : '',
     `<div style="margin-top:6px">地形標籤：${tags.length ? tags.map(t => `<span class="tag">${TAG_NAME[t] ?? t}</span>`).join('') : '<span class="hint">（沒有）</span>'}</div>`,
     `<div class="hint">地板 ${n(T_FLOOR)}　牆 ${n(T_WALL)}　可破壞 ${n(T_BREAK)}　坑 ${n(T_PIT)}　岩漿 ${n(T_LAVA)}　虛空 ${n(T_VOID)}　基礎預算 ${SIZES[size].budget}</div>`,
-    `<div class="hint">蠟燭點和聖泉在遊戲裡一律放在聖棺左右（模板畫的 L、F 不再使用）。這個大小的房間有 ${SIZES[size].cost} 個蠟燭點（深層的中、大房多 1 個）。把門口四格都畫成虛空＝這一邊沒有門。</div>`,
+    `<div class="hint">蠟燭點和聖泉在遊戲裡一律放在聖棺左右（模板畫的 L、F 不再使用）。這個大小的房間有 ${SIZES[size].cost} 個蠟燭點（深層的中、大房多 1 個）。把門口六格（三格寬、兩格深）都畫成虛空＝這一邊沒有門。</div>`,
   ].join('');
   $('sizeLabel').textContent = `${SIZE_NAME[size]}（${dims().iw}×${dims().ih}）${curId ? '' : '・尚未儲存'}${dirty ? '・已修改' : ''}`;
   $<HTMLTextAreaElement>('io').value = exportText();
