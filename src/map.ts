@@ -1,4 +1,4 @@
-import { SIZES, SizeK, PLAYER_HP, COFFIN_HP, FAST_TRAVEL_DES, DES } from './config';
+import { SIZES, SizeK, PLAYER_HP, COFFIN_HP, FAST_TRAVEL_DES, DES, SHARD } from './config';
 import { Held, coffinDef } from './relics';
 import { buildLayout, roomTags } from './layout';
 import { SIZES as SZ, WAVE as WV, type RTag } from './config';
@@ -7,7 +7,8 @@ export type Dir4 = 'n' | 'e' | 's' | 'w';
 export const OPP: Record<Dir4, Dir4> = { n: 's', s: 'n', e: 'w', w: 'e' };
 
 /** 地上的東西。聖物（relic）帶著它是哪一件、洗滌過沒有 */
-export interface Item { t: 'candle' | 'heart' | 'flame' | 'relic'; x: number; y: number; id?: string; washed?: boolean }
+/** candle、flame 是舊存檔的道具（現在不會再出現，撿到各算 3 段） */
+export interface Item { t: 'shard' | 'candle' | 'heart' | 'flame' | 'relic'; x: number; y: number; id?: string; washed?: boolean; ft?: number /* 戰鬥結束後浮起、飛向玩家的計時 */ }
 
 export interface Room {
   id: number;
@@ -41,7 +42,8 @@ export interface Run {
   cur: number;
   hp: number;
   coffin: number;
-  candles: number;
+  candles: number; // 舊存檔用：讀檔時併進聖棺（蠟燭＝聖棺的燭火）
+  shards?: number; // 湊到第幾段（0～2）
   charge: number;
   tokens: number; // 無敵型的代幣
   turn?: number;  // 回合數：抬棺進房間一次算一回合
@@ -110,7 +112,7 @@ export function newRun(depth: number, breadth: number, saintId = 'dash', coffinI
     const pool = side.length ? side : band;
     pool[Math.floor(rnd() * pool.length)].font = 1;
   }
-  return { v: 2, saintId, coffinId, relics: [], depth, breadth, rooms, cur: start.id, hp: PLAYER_HP, coffin: coffinDef(coffinId).hp, candles: 0, charge: 0, tokens: 0, stats: newStat() };
+  return { v: 2, saintId, coffinId, relics: [], depth, breadth, rooms, cur: start.id, hp: PLAYER_HP, coffin: Math.ceil(coffinDef(coffinId).hp * SHARD.startK), candles: 0, shards: 0, charge: 0, tokens: 0, stats: newStat() };
 }
 
 /** 從 from 出發，只經過已開啟的房間，算出到各房間的距離，以及第一步要走的門 */

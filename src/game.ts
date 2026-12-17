@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, AIM, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE, candleDrop } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, AIM, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE, SHARD, shardDrop } from './config';
 import { hasSprite, animOf, facingOf } from './sprites';
 import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from './gore';
 import { input, layout } from './input';
@@ -80,6 +80,8 @@ export const G = {
   waves: [] as Wave[], waveIdx: -1, gap: 0, gapOn: false, introT: 0,
   warn: [] as { door: Dir4; n: number }[],
   banner: { s: '', t: 0 },
+  /** 吸到殘段時頭上的提示：n/3（蠟燭）m 支 */
+  pop: { t: 0, n: 0, m: 0 },
   prompt: '',
   // out：從目前房間哪一側抬出去；via：最後從哪個方向進到目的地（穿過好幾間時兩者可能不同）
   trans: null as null | { t: number; to: number; out: Dir4; via: Dir4; done: boolean; bx: number; by: number },
@@ -157,7 +159,7 @@ function breakTile(tx: number, ty: number) {
   setTile(room, tx, ty, T_FLOOR);
   const x = tx * TILE + TILE / 2, y = ty * TILE + TILE / 2;
   addFx('ring', x, y, 0.25, 12, '#b08a5a');
-  if (Math.random() < DROP.crate) room.items.push({ t: 'candle', x, y });
+  if (Math.random() < DROP.crate) room.items.push({ t: 'shard', x, y });
   sfx.kill();
   return true;
 }
@@ -327,7 +329,7 @@ function startTutorial() {
   setSaveDisabled(true); // 教學不存檔，免得蓋掉正式的進度
   G.mode = 'tut'; G.tut = { step: 0, a: 0, b: 0, wait: 0 };
   G.run = newRun(2, 1, SAINTS[G.pick.saint].id, COFFINS[0].id);
-  G.run.candles = cur().lamps.length;
+  G.run.coffin = Math.max(G.run.coffin, cur().lamps.length + SHARD.keep);
   G.now = 0;
   recalc();
   resetRoomState();
@@ -377,6 +379,7 @@ export function resume() {
   const r = loadRun();
   if (!r) { startNew(); return; }
   G.run = r;
+  if (r.candles > 0) { r.coffin += r.candles; r.candles = 0; } // 舊存檔：身上的蠟燭併進聖棺
   G.now = 0;
   recalc();
   resetRoomState();
@@ -391,6 +394,13 @@ export function resume() {
 
 function enterRoom(to: number, via: Dir4) {
   const run = G.run!;
+  // 聖棺只帶得走上限那麼多根，多的拆回殘段留在這間（下次回來還能拿）
+  const extra = run.coffin - coffinMax();
+  if (extra > 0) {
+    run.coffin = coffinMax();
+    const from = run.rooms[run.cur], c = tileCenter([from.cx, from.cy]);
+    for (let i = 0; i < extra * SHARD.per; i++) from.items.push({ t: 'shard', x: c.x + (i % 6 - 2.5) * 5, y: c.y + 22 + Math.floor(i / 6) * 5 });
+  }
   run.cur = to;
   run.turn = (run.turn ?? 0) + 1;
   if (!run.rooms[to].opened) { run.rooms[to].opened = true; run.rooms[to].openT = run.turn; }
@@ -521,10 +531,9 @@ function genLoot(room: Room) {
     const { x, y } = freeSpot(room, (x, y) => Math.hypot(x - c.x, y - c.y) > 26, 6);
     room.items.push({ t, x, y });
   };
-  const candles = Math.max(1, SIZES[room.size].cost - 1); // 比點燈需要的少（見 LAMP）
-  for (let i = 0; i < candles; i++) put('candle');
+  // 殘段：大小的花費 × 3（深處的房間點燈多要一根，所以會越來越緊，見 LAMP）。戰鬥中看不到，打完才浮起來
+  for (let i = 0; i < SIZES[room.size].cost * SHARD.perCost; i++) put('shard');
   if (Math.random() < 0.35) put('heart');
-  if (Math.random() < 0.3) put('flame');
   // 聖物：這一局還沒出現過的才會掉（身上的、留在地上的都算出現過），所以不會重複
   if (Math.random() < DROP.relic) {
     const run = G.run!;
@@ -861,8 +870,7 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
     addFx('ring', e.x, e.y, 0.25, 12, EDEF[e.t].col);
     const { rw, rh } = dims();
     const r = Math.random();
-    const t: Item['t'] | null = r < DROP.heart ? 'heart' : r < DROP.heart + DROP.flame ? 'flame'
-      : r < DROP.heart + DROP.flame + candleDrop(cur().row) ? 'candle' : null;
+    const t: Item['t'] | null = r < DROP.heart ? 'heart' : r < DROP.heart + shardDrop(cur().row) ? 'shard' : null;
     // 死在坑上方（會飛的敵人）就不掉東西，不然撿不到
     if (t && tileAt(cur(), Math.floor(e.x / TILE), Math.floor(e.y / TILE)) === T_FLOOR)
       cur().items.push({ t, x: clamp(e.x, TILE + 6, rw - TILE - 6), y: clamp(e.y, TILE + 6, rh - TILE - 6) });
@@ -1551,20 +1559,35 @@ function updateFlow(dt: number) {
       G.gap -= dt;
       if (G.gap <= 0) { G.gapOn = false; G.warn = []; G.waveIdx++; spawnWave(G.waves[G.waveIdx]); }
     } else startFinish('win');
-  } else if (G.phase === 'prep') prepTick();
+  } else if (G.phase === 'prep') prepTick(dt);
 }
 
-function prepTick() {
+/** 戰鬥結束後，地上的殘段和愛心先發光浮起 RISE 秒，再花約 FLY 秒飛到玩家身上 */
+const ABSORB = { rise: 0.4, fly: 0.5, stagger: 0.04 };
+/** 加殘段：滿 3 段變成聖棺的一根蠟燭（房間裡可以超過上限，離開時多的留在原地） */
+function addShards(n: number) {
+  const run = G.run!;
+  run.shards = (run.shards ?? 0) + n;
+  while (run.shards >= SHARD.per) { run.shards -= SHARD.per; run.coffin++; }
+  G.pop = { t: 1.4, n: run.shards, m: run.coffin };
+}
+
+function prepTick(dt: number) {
   const run = G.run!;
   const room = cur();
   const p = G.p;
   let changed = false;
+  let k = 0;
   room.items = room.items.filter(it => {
-    if (it.t === 'relic') return true; // 聖物要按 A 才撿，不會走過去就撿到
-    if (Math.hypot(it.x - p.x, it.y - p.y) > 10) return true;
-    if (it.t === 'candle') run.candles++;
-    else if (it.t === 'heart') { if (run.hp >= PLAYER_HP) return true; run.hp = Math.min(PLAYER_HP, run.hp + healAmt()); }
-    else { if (run.coffin >= coffinMax()) return true; run.coffin = Math.min(coffinMax(), run.coffin + healAmt()); }
+    if (it.t === 'relic') return true; // 聖物要按 A 才撿，不會自己飛過來
+    if (it.t === 'heart' && run.hp >= PLAYER_HP) { it.ft = undefined; return true; } // 滿血就留在原地
+    it.ft = (it.ft ?? -ABSORB.stagger * k++) + dt; // 一個接一個飛，不要同時到
+    if (it.ft < ABSORB.rise) return true;
+    const dx = p.x - it.x, dy = p.y - (it.y + 0) - 4, d = Math.hypot(dx, dy);
+    const v = (60 + 500 * Math.min(1, (it.ft - ABSORB.rise) / ABSORB.fly)) * dt;
+    if (d > Math.max(6, v)) { it.x += dx / d * v; it.y += dy / d * v; return true; }
+    if (it.t === 'heart') run.hp = Math.min(PLAYER_HP, run.hp + healAmt());
+    else addShards(it.t === 'shard' ? 1 : SHARD.per); // 舊存檔的蠟燭、燭火各算一根
     sfx.pickup(); changed = true;
     return false;
   });
@@ -1581,10 +1604,10 @@ function prepTick() {
   if (best) {
     if (best.kind === 'brazier') {
       const total = room.lamps.length, placed = room.lampOn.filter(Boolean).length;
-      G.prompt = `A：放上蠟燭（${placed}/${total}，身上 ${run.candles} 根）`;
+      G.prompt = `A：放上蠟燭（${placed}/${total}，聖棺 ${run.coffin} 根）`;
       if (input.aP && ready) {
-        if (run.candles >= 1) {
-          run.candles--; room.lampOn[best.i!] = true; changed = true;
+        if (run.coffin > SHARD.keep) {
+          run.coffin--; room.lampOn[best.i!] = true; changed = true;
           if (room.lampOn.every(Boolean)) {
             // 全部放滿：整間點亮，每個蠟燭點各放一圈光
             room.lit = true;
@@ -1594,7 +1617,7 @@ function prepTick() {
             addFx('ring', best.x, best.y, 0.45, 46, '#ffd27a');
             sfx.step(); banner(`蠟燭 ${placed + 1}/${total}`);
           }
-        } else { sfx.deny(); banner('蠟燭不足'); }
+        } else { sfx.deny(); banner(run.coffin > 0 ? '聖棺只剩最後一根蠟燭' : '蠟燭不足'); }
       }
     } else if (best.kind === 'font') {
       const dirty = run.relics.some(h => !h.washed);
@@ -1802,6 +1825,7 @@ export function update(dt: number) {
   hooks.pre?.();
   const g = G;
   if (g.banner.t > 0) g.banner.t -= dt;
+  if (g.pop.t > 0) g.pop.t -= dt;
   if (g.flash > 0) g.flash -= dt;
 
   // 選單用的方向：只在「剛推過去」的那一格算一次

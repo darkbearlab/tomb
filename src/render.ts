@@ -63,6 +63,20 @@ function coffinCandles(c: Ctx, x: number, y: number, horiz: boolean, total: numb
   }
 }
 
+/** 吸到殘段時玩家頭上：「n/3（蠟燭）m 支」 */
+function drawPop(c: Ctx) {
+  if (G.pop.t <= 0 || !G.run) return;
+  const p = G.p, a = Math.min(1, G.pop.t / 0.3), y = p.y - 30 - Math.round((1.4 - G.pop.t) * 4);
+  c.globalAlpha = a;
+  const s1 = `${G.pop.n}/3`, s2 = `${G.pop.m}支`, w = (s1.length + s2.length) * 5 + 12;
+  rect(c, p.x - w / 2 - 2, y - 6, w + 4, 12, 'rgba(0,0,0,0.55)');
+  text(c, s1, p.x - w / 2, y, 8, '#e8e4d8');
+  const ix = p.x - w / 2 + s1.length * 5 + 3;
+  rect(c, ix, y - 2, 3, 6, '#f1ead8'); rect(c, ix + 1, y - 5, 1, 3, '#ffb347');
+  text(c, s2, ix + 6, y, 8, '#ffcf5a');
+  c.globalAlpha = 1;
+}
+
 // ───────────── 節拍試作：跟著拍子動 ─────────────
 /** 以腳底為準往下沉：最低點就是拍點。drop 是會飛的敵人整隻往下掉幾像素。畫完要 c.restore() */
 function pushSink(c: Ctx, x: number, foot: number, depth: number, shift = 0, drop = 0) {
@@ -213,6 +227,7 @@ export function render(c: Ctx) {
   c.save();
   c.translate(ox + sx, oy + sy);
   drawRoom(c, rw, rh);
+  drawPop(c);
   c.restore();
 
   // 下一波的門被捲到螢幕上緣外時，在熱區上緣亮紅條提示
@@ -227,8 +242,8 @@ export function render(c: Ctx) {
   }
 
   if (G.bullet > 0) rect(c, 0, 0, W, H, 'rgba(90,170,255,0.10)');
-  // 節拍框：螢幕外圍一圈白框，拍點亮起、很快淡掉（混亂中也抓得到世界節奏）。戰鬥結束後跟著心跳變淡
-  if (beat.on && beat.vis > 0 && G.screen === 'play') {
+  // 節拍框：螢幕外圍一圈白框，拍點亮起、很快淡掉（混亂中也抓得到世界節奏）。只在戰鬥中
+  if (beat.on && beat.vis > 0 && G.screen === 'play' && G.phase === 'combat') {
     const u = beatPhase(), a = beat.vis * 0.7 * (1 - u) ** 5;
     if (a > 0.02) { c.globalAlpha = a; const t = 3; rect(c, 0, 0, W, t, '#ffffff'); rect(c, 0, H - t, W, t, '#ffffff'); rect(c, 0, t, t, H - 2 * t, '#ffffff'); rect(c, W - t, t, t, H - 2 * t, '#ffffff'); c.globalAlpha = 1; }
   }
@@ -441,16 +456,16 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     }
   }]);
 
-  // 地上的道具（整備階段才亮起來）
-  const dim = G.phase !== 'prep';
-  c.globalAlpha = dim ? 0.45 : 1;
+  // 地上的道具：殘段和愛心戰鬥中看不到，打完才發光浮起來、飛到玩家身上；聖物戰鬥中淡淡的
+  const prep = G.phase === 'prep';
   for (const it of room.items) {
-    if (it.t === 'candle') { rect(c, it.x - 2, it.y - 3, 4, 7, '#f1ead8'); rect(c, it.x - 1, it.y - 6, 2, 3, '#ffb347'); }
-    else if (it.t === 'heart') { rect(c, it.x - 4, it.y - 3, 8, 5, '#e5484d'); rect(c, it.x - 2, it.y + 2, 4, 2, '#e5484d'); }
-    else if (it.t === 'relic') drawRelicIcon(c, it.x, it.y, !!it.washed);
-    else { rect(c, it.x - 3, it.y - 2, 6, 6, '#ff8a2a'); rect(c, it.x - 1, it.y - 5, 2, 4, '#ffd27a'); }
+    if (it.t === 'relic') { c.globalAlpha = prep ? 1 : 0.45; drawRelicIcon(c, it.x, it.y, !!it.washed); c.globalAlpha = 1; continue; }
+    if (!prep) continue;
+    const lift = it.ft === undefined ? 0 : Math.round(Math.min(1, Math.max(0, it.ft) / 0.4) * 6), y = it.y - lift;
+    if (lift > 0) { c.globalAlpha = 0.35; disc(c, it.x, y, 5, '#ffe9a8'); c.globalAlpha = 1; }
+    if (it.t === 'heart') { rect(c, it.x - 4, y - 3, 8, 5, '#e5484d'); rect(c, it.x - 2, y + 2, 4, 2, '#e5484d'); }
+    else { rect(c, it.x - 1, y - 2, 3, 4, '#f1ead8'); rect(c, it.x, y - 4, 1, 2, '#ffb347'); } // 殘段：一小截蠟燭
   }
-  c.globalAlpha = 1;
 
   // 敵人的攻擊預告（最多八個方向）
   for (const e of G.enemies) {
@@ -810,13 +825,14 @@ function drawHud(c: Ctx) {
   }
   // 聖棺的燭火：小十字後面排一列小火焰，一點耐久一盞
   rect(c, 8, y + 11, 2, 8, '#c9a84a'); rect(c, 6, y + 13, 6, 2, '#c9a84a');
-  for (let i = 0; i < coffinMax(); i++) {
-    const x = 15 + i * 4;
-    if (i < run.coffin) { rect(c, x, y + 12, 2, 5, '#ffa733'); rect(c, x, y + 15, 2, 2, '#ffe9a8'); }
+  // 蠟燭就是燭火：房間裡可以暫時超過上限（白色那幾根），離開時會留在原地
+  for (let i = 0; i < Math.max(coffinMax(), run.coffin); i++) {
+    const x = 15 + i * 4, over = i >= coffinMax();
+    if (i < run.coffin) { rect(c, x, y + 12, 2, 5, over ? '#fff3c4' : '#ffa733'); rect(c, x, y + 15, 2, 2, over ? '#ffffff' : '#ffe9a8'); }
     else rect(c, x, y + 16, 2, 1, '#5a4320');
   }
   text(c, `深度 ${cur().row + 1}/${run.depth}`, W - 6, y + 4, 9, '#e8e4d8', 'right');
-  const sub = G.phase === 'prep' ? `蠟燭 ${run.candles}` : `第 ${Math.max(1, G.waveIdx + 1)}/${G.waves.length} 波　蠟燭 ${run.candles}`;
+  const sub = G.phase === 'prep' ? `殘段 ${run.shards ?? 0}/3` : `第 ${Math.max(1, G.waveIdx + 1)}/${G.waves.length} 波　殘段 ${run.shards ?? 0}/3`;
   text(c, sub, W - 6, y + 15, 9, '#ffcf5a', 'right');
 }
 
@@ -950,7 +966,7 @@ function drawMap(c: Ctx) {
   text(c, pick ? (G.mapChoose ? '要把聖棺抬去哪裡？' : '要前往這個房間嗎？') : '地圖', W / 2, safeT + 14, 13, '#ffe9a8', 'center');
   // 褻瀆太高時變紅，並說明為什麼遠的房間選不到
   const free = canFastTravel(run);
-  text(c, `褻瀆 ${desecration(run).toFixed(1)}／${FAST_TRAVEL_DES.toFixed(1)}　蠟燭 ${run.candles}`, W / 2, safeT + 30, 9, free ? '#cfc9ba' : '#ff8a7a', 'center');
+  text(c, `褻瀆 ${desecration(run).toFixed(1)}／${FAST_TRAVEL_DES.toFixed(1)}　蠟燭 ${run.coffin}／${coffinMax()}`, W / 2, safeT + 30, 9, free ? '#cfc9ba' : '#ff8a7a', 'center');
 
   const top = safeT + 44;
   const ch = Math.min(22, Math.floor((H * 0.62 - top) / run.depth) + 0), cw = 30;
@@ -1208,8 +1224,8 @@ function drawMenu(c: Ctx) {
     const line = (k: string, v: string, col = '#fff') => { text(c, k, 12, y, 9, '#a09a8a'); text(c, v, 58, y, 9, col); y += 12; };
     line('聖人', `${sd.name}（${sd.type}）`);
     line('聖棺', `${cd.name}・棺中：${cd.saint}`);
-    line('生命', `愛心 ${run.hp / 2} / ${PLAYER_HP / 2}　燭火 ${run.coffin} / ${coffinMax()}`);
-    line('進度', `深度 ${room.row + 1} / ${run.depth}　蠟燭 ${run.candles}`);
+    line('生命', `愛心 ${run.hp / 2} / ${PLAYER_HP / 2}　蠟燭 ${run.coffin} / ${coffinMax()}`);
+    line('進度', `深度 ${room.row + 1} / ${run.depth}　殘段 ${run.shards ?? 0}/3`);
     const opened = run.rooms.filter(r => r.opened).length, lit = run.rooms.filter(r => r.lit).length;
     line('聖墓', `已開啟 ${opened} 間　點亮 ${lit} 間　褻瀆 ${desecration(run).toFixed(1)}`);
     y += 3;

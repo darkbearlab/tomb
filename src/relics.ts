@@ -12,7 +12,7 @@ export interface Mods {
   auraSlow: number; // add：光環內敵人的速度倍率（負的＝更慢）
   heavy: number;    // add：收尾、重擊、突刺的傷害
   need: number;     // add：神蹟充滿需要的精準 B 次數
-  heal: number;     // add：愛心／燭火道具的回復量（半格）
+  heal: number;     // add：愛心道具的回復量（半格）
 }
 const MUL: (keyof Mods)[] = ['reach', 'atkSpd', 'move', 'dashCd', 'inv', 'aura'];
 export const baseMods = (): Mods => ({
@@ -39,7 +39,7 @@ export const RELICS: RelicDef[] = [
   { id: 'chain', name: '隱修士的鎖鏈', verse: '捆綁那強壯的', key: 'auraSlow', bless: -0.2, blessText: '光環內的敵人更慢', curse: 0.2, curseText: '光環幾乎無法拖慢敵人' },
   { id: 'rod', name: '審判者的權杖', verse: '以鐵杖管轄', key: 'heavy', bless: 1, blessText: '收尾與重擊傷害 +1', curse: -1, curseText: '收尾與重擊傷害 -1' },
   { id: 'shell', name: '施洗者的貝殼', verse: '預備道路', key: 'need', bless: -1, blessText: '神蹟充能需求 -1', curse: 1, curseText: '神蹟充能需求 +1' },
-  { id: 'cup', name: '慈悲者的聖杯', verse: '我的杯滿溢', key: 'heal', bless: 2, blessText: '愛心與燭火多回復一格', curse: -1, curseText: '愛心與燭火只回復半格' },
+  { id: 'cup', name: '慈悲者的聖杯', verse: '我的杯滿溢', key: 'heal', bless: 2, blessText: '愛心多回復一格', curse: -1, curseText: '愛心只回復半格' },
 ];
 export const relicDef = (id: string) => RELICS.find(r => r.id === id)!;
 
@@ -141,15 +141,15 @@ export interface CoffinDef {
 export const COFFINS: CoffinDef[] = [
   {
     id: 'burn', name: '焚香聖棺', saint: '焚香的聖人', rank: 0, hp: 8, aura: 'burn', col: '#ff8a5a',
-    lines: ['光環：範圍內的敵人持續受傷', '燭火 8 盞（耐久低）', '把敵人引到棺邊打'],
+    lines: ['光環：範圍內的敵人持續受傷', '蠟燭上限 8 根（耐久低）', '把敵人引到棺邊打'],
   },
   {
     id: 'mend', name: '慈愛聖棺', saint: '慈愛的聖人', rank: 1, hp: 10, aura: 'mend', col: '#8ae0a0',
-    lines: ['光環：戰鬥中站在裡面緩慢回復愛心', '燭火 10 盞', '用血換時機'],
+    lines: ['光環：戰鬥中站在裡面緩慢回復愛心', '蠟燭上限 10 根', '用血換時機'],
   },
   {
     id: 'slow', name: '靜默聖棺', saint: '靜默的聖人', rank: 2, hp: 12, aura: 'slow', col: '#ffdc8c',
-    lines: ['光環：範圍內的敵人變慢', '燭火 12 盞（耐久高）', '控場，好守'],
+    lines: ['光環：範圍內的敵人變慢', '蠟燭上限 12 根（耐久高）', '控場，好守'],
   },
 ];
 export const coffinDef = (id: string) => COFFINS.find(x => x.id === id) ?? COFFINS[0];

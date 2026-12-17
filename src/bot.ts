@@ -60,17 +60,11 @@ function outside(): [number, boolean, boolean] {
     return [snap8(n.x - p.x, n.y - p.y), false, false];
   };
   const stuck = st.prepT > 60 * 20; // 20 秒還沒弄完就直接去抬棺
-  // 撿東西：走過去就撿到
-  let best: { x: number; y: number } | null = null, bd = 1e9;
-  if (!stuck) for (const it of room.items) {
-    if (!(it.t === 'candle' || (it.t === 'heart' && run.hp < PLAYER_HP) || (it.t === 'flame' && run.coffin < coffinMax()))) continue;
-    const d = Math.hypot(it.x - p.x, it.y - p.y);
-    if (d < bd) { bd = d; best = it; }
-  }
-  if (best) { const n = nextStep(room, p.x, p.y, best.x, best.y, false); return [snap8(n.x - p.x, n.y - p.y), false, false]; }
-  // 點燈：身上的蠟燭夠點完這間才去
+  // 殘段和愛心打完會自己飛過來；等它們飛完再動作（最多 1.5 秒）
+  if (st.prepT < 90 && room.items.some(it => it.t !== 'relic' && !(it.t === 'heart' && run.hp >= PLAYER_HP))) return none;
+  // 點燈：聖棺的蠟燭點完這間後還剩 3 根以上才點（蠟燭就是聖棺的命）
   const unlit = room.lamps.filter((_, i) => !room.lampOn[i]);
-  if (!stuck && unlit.length && run.candles >= unlit.length) {
+  if (!stuck && unlit.length && run.coffin - unlit.length >= 3) {
     let lb = unlit[0], ld = 1e9;
     for (const t of unlit) { const q = tileCenter(t), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < ld) { ld = d; lb = t; } }
     const q = tileCenter(lb);

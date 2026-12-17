@@ -270,9 +270,14 @@ export const FINISH = { win: 1.2, lose: 1.5, from: 0.1, to: 0.35 };
 /** 敗北演出：字樣幾秒後開始轉黑、轉黑花多久、全黑後停多久才進結算 */
 export const DEATH = { hold: 1.1, fade: 0.9, black: 0.5 };
 
-/** 打怪掉蠟燭的機率隨深度遞減：candle − candleFall × (深度 − 1)，第 13 層約 1.4%（2026-12-17，讓全清不能靠掉落自給自足） */
-export const candleDrop = (row: number) => Math.max(0, DROP.candle - DROP.candleFall * row);
-export const DROP = { heart: 0.05, flame: 0.07, candle: 0.05, candleFall: 0.003, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };
+/**
+ * 蠟燭殘段（2026-12-17）：地上只有殘段，3 段湊成 1 根蠟燭，蠟燭就是聖棺的燭火（點燈從聖棺拿）。
+ * 打怪掉殘段的機率隨深度遞減：shard − shardFall × (深度 − 1)，最低 shardMin。房間本身給 perCost × 大小的花費段。
+ * 數值來自模擬：房間給的剛好等於點燈花費時，直走撐得住、全清很重
+ */
+export const SHARD = { per: 3, perCost: 3, drop: 0.15, fall: 0.009, min: 0.02, startK: 0.5 /* 開局帶上限的幾成 */, keep: 1 /* 點燈至少留幾根 */ };
+export const shardDrop = (row: number) => Math.max(SHARD.min, SHARD.drop - SHARD.fall * row);
+export const DROP = { heart: 0.05, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉殘段的機率 */ };
 
 // 聖人的位階：越高階的聖人，佔據他聖墓的殘黨越強（聖人本身強度差不多，差在關卡）
 // budget：每波預算倍率；hp：敵人血量倍率；early：強敵提早幾層出現
