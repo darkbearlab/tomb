@@ -907,14 +907,14 @@ function beginSwing(step: number) {
   if (step >= 3) sfx.heavy(); else sfx.swing();
 }
 
-/** 這一下打得到 (dx, dy) 方向（距離 d）嗎：正面、背後、或前後兩道 */
+/** 這一下打得到 (dx, dy) 方向（距離 d）嗎：正面、或前後兩道 */
 const angDiff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 /** 這一刀的方向（弧度，p.aim）：先照面向，再對準附近最正、最近的敵人（AIM） */
 function autoAim(sw: Swing) {
   const p = G.p;
   p.aim = p.dir * Math.PI / 4;
   if (!AIM.on || sw.arc >= 6) return;
-  const base = p.aim, backs = sw.side === 'back' ? [Math.PI] : sw.side === 'both' ? [0, Math.PI] : [0];
+  const base = p.aim, backs = sw.side === 'both' ? [0, Math.PI] : [0];
   let best = 1e9, pick = base;
   for (const e of G.enemies) {
     if (e.hp <= 0 || e.st === 'hold' || e.st === 'wait' || e.st === 'spawn') continue;
@@ -937,7 +937,7 @@ function inArc(sw: Swing, dx: number, dy: number, d: number) {
   const ux = Math.cos(G.p.aim), uy = Math.sin(G.p.aim);
   const cos = clamp((dx * ux + dy * uy) / d, -1, 1);
   const front = Math.acos(cos) <= sw.arc / 2, back = Math.acos(-cos) <= sw.arc / 2;
-  return sw.side === 'back' ? back : sw.side === 'both' ? front || back : front;
+  return sw.side === 'both' ? front || back : front;
 }
 
 function applySwing(step: number, spin?: Swing) {

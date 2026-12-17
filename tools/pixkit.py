@@ -56,3 +56,18 @@ def quantize(frames, NC):
         ring &= ~big; b = np.zeros((a.shape[0] + 2, a.shape[1] + 2, 4), np.uint8); b[1:-1, 1:-1] = a; b[ring] = OUT
         done[n] = b
     return done
+
+def shrink(img, s, body=0.25, thin=0.08):
+    """把白底剪下來的 RGBA 縮到 s 倍：一般部位覆蓋率 ≥ body 才留；細線（鞭尾、繩子這種比縮小後一格還細的部分）
+    只要經過那格的比例 ≥ thin 就留，才不會縮小時斷掉。顏色用預乘 alpha 縮，細線不會混到背景的白"""
+    a = np.asarray(img); m = (a[:, :, 3] > 0).astype(np.uint8); W, H = max(1, round(img.width * s)), max(1, round(img.height * s))
+    rgb = np.asarray(img.convert('RGBa').resize((W, H), Image.LANCZOS).convert('RGBA'))
+    cov = cv2.resize(m.astype(np.float32), (W, H), interpolation=cv2.INTER_AREA)
+    ks = max(3, int(0.7 / s) | 1); op = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ks, ks)))
+    tc = cv2.resize((m & (1 - op)).astype(np.float32), (W, H), interpolation=cv2.INTER_AREA)
+    keep = (cov >= body) | (tc >= thin)
+    # 細線那格的顏色：只用細線本身的像素平均（不混身體或背景）
+    thinimg = a.copy(); thinimg[:, :, 3] = (m & (1 - op)) * 255
+    trgb = np.asarray(Image.fromarray(thinimg, 'RGBA').convert('RGBa').resize((W, H), Image.BOX).convert('RGBA'))
+    out = rgb.copy(); use = keep & (cov < body); out[use, :3] = trgb[use, :3]
+    out[:, :, 3] = np.where(keep, 255, 0); return out

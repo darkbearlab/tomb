@@ -6,12 +6,14 @@
 #   "sheets": {"walk": ["<圖>", ["w0","w1","w2","w3"], "w0"], ...}   # 每張圖：路徑、從左到右各格的名字、量身高用的格子（量腳底到頭髮頂）
 #   "anims": {"walk": ["w0","w1","w2","w3"], "fore": [...], ...},    # 每個動作依序用哪幾格
 #   "hit": {"fore": "O10", ...},
-#   "anchor": {"fore": "rear"}, "measure": "full"}                  # 支點（預設腳底中心）；measure=full 用整格高量身高（戴頭盔）                                     # 攻擊動作的命中格（關鍵格：打出去、停頓製造打擊感的那格），其他是補間
+#   "anchor": {"fore": "rear"}, "measure": "full",                   # measure 也可以 "band:0.4:0.6"（只看寬度 40%～60% 那條找頭頂），"measures": {圖名: ...} 各圖分開設
+#   "thin": true}                                                    # 保留細線（鞭尾）：pixkit.shrink                  # 支點（預設腳底中心）；measure=full 用整格高量身高（戴頭盔）                                     # 攻擊動作的命中格（關鍵格：打出去、停頓製造打擊感的那格），其他是補間
 # 需要 numpy、opencv-python、Pillow
 import sys, json, pathlib
 from collections import deque
 import numpy as np, cv2
 from PIL import Image, ImageFilter
+sys.path.insert(0, str(pathlib.Path(__file__).parent)); from pixkit import shrink
 
 cfg = json.load(open(sys.argv[1], encoding='utf8'))
 ROOT = pathlib.Path(__file__).parent.parent
@@ -60,11 +62,18 @@ for key, (path, names, ref) in cfg['sheets'].items():
         lo, hi = int(c.width * 0.3), int(c.width * 0.7); x = lo + int(np.argmin(col[lo:hi]))
         L, R = c.crop((0, 0, x, c.height)), c.crop((x, 0, c.width, c.height)); figs[j:j + 1] = [L.crop(L.getbbox()), R.crop(R.getbbox())]
     figs = dict(zip(names, figs))
-    r = figs[ref]; s = cfg['body'] / (r.height - (0 if cfg.get('measure') == 'full' else hair_top(r)))  # 同一張圖的格子用同一個比例；戴頭盔量不到頭髮，用整格高
+    r = figs[ref]; meas = cfg.get('measures', {}).get(key, cfg.get('measure'))
+    if meas == 'full': top = 0  # 戴頭盔量不到頭髮，用整格高
+    elif isinstance(meas, str) and meas.startswith('band:'):  # 頭頂上方有東西（舉起的武器）：只在 x 介於寬度 a～b 的那條帶子裡找最上面的像素
+        fa, fb = map(float, meas.split(':')[1:]); col = np.asarray(r)[:, int(r.width * fa):int(r.width * fb), 3] > 0; top = int(np.where(col.any(1))[0].min())
+    else: top = hair_top(r)
+    s = cfg['body'] / (r.height - top)  # 同一張圖的格子用同一個比例
     for n, c in figs.items():
         c = degrain(c)
-        sm = c.resize((max(1, round(c.width * s)), max(1, round(c.height * s))), Image.LANCZOS)
-        a = np.asarray(sm).copy(); a[:, :, 3] = np.where(a[:, :, 3] >= 64, 255, 0)
+        if cfg.get('thin'): a = shrink(c, s)  # 保留細線（鞭尾）
+        else:
+            sm = c.resize((max(1, round(c.width * s)), max(1, round(c.height * s))), Image.LANCZOS)
+            a = np.asarray(sm).copy(); a[:, :, 3] = np.where(a[:, :, 3] >= 64, 255, 0)
         hsv = np.asarray(Image.fromarray(a[:, :, :3]).convert('HSV')).astype(float); hsv[:, :, 1] = np.clip(hsv[:, :, 1] * 1.3, 0, 255)
         rgb = np.asarray(Image.fromarray(hsv.astype(np.uint8), 'HSV').convert('RGB')).astype(float)
         a[:, :, :3] = np.clip((rgb - 128) * 1.15 + 128, 0, 255).astype(np.uint8); frames[n] = a
@@ -116,13 +125,17 @@ def rear(a):
     """後腳：腳底那幾列最左邊（朝右）那一團的中心"""
     al = a[:, :, 3] > 0; ys, xs = np.where(al); fy = ys.max(); cols = np.where(al[fy - 2:fy + 1].any(0))[0]
     g = np.split(cols, np.where(np.diff(cols) > 1)[0] + 1)[0]; return (g.min() + g.max()) / 2
-# 每格的支點 x：預設腳底中心；"anchor": {"動作": "rear"} 的動作改以後腳為支點（整段後腳不動），
+def head(a):
+    """頭：最上面 7 列左右邊界的中點（武器舉過頭的格子不能用）"""
+    xs = np.where(a[:, :, 3][np.where((a[:, :, 3] > 0).any(1))[0][0]:][1:8] > 0)[1]; return (xs.min() + xs.max()) / 2
+# 每格的支點 x：預設腳底中心；"anchor": {"動作": "head"} 以頭為支點（走路時頭不左右飄）；"anchor": {"動作": "rear"} 的動作改以後腳為支點（整段後腳不動），
 # 並平移到讓那個動作第一格的腳底中心和其他格對齊，從走路切過來不會跳
 ax = {n: feet(a)[0] for n, a in done.items()}
 for an, kind in cfg.get('anchor', {}).items():
-    if kind != 'rear': continue
-    seq = cfg['anims'][an]; off = feet(done[seq[0]])[0] - rear(done[seq[0]])
-    for n in seq: ax[n] = rear(done[n]) + off
+    if kind not in ('rear', 'head'): continue
+    piv = rear if kind == 'rear' else head
+    seq = cfg['anims'][an]; off = feet(done[seq[0]])[0] - piv(done[seq[0]])
+    for n in seq: ax[n] = piv(done[n]) + off
 lx = rx = up = 0
 for n, a in done.items():
     fy = feet(a)[1]; lx = max(lx, ax[n]); rx = max(rx, a.shape[1] - ax[n]); up = max(up, fy)
@@ -133,7 +146,7 @@ sheet = Image.new('RGBA', (CW * len(names), CH))
 for i, n in enumerate(names):
     a = done[n]; fy = feet(a)[1]
     sheet.alpha_composite(Image.fromarray(a, 'RGBA'), (i * CW + int(round(FX - ax[n])), FY - int(fy)))
-dst = ROOT / 'public' / 'saints'; dst.mkdir(exist_ok=True)
+dst = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / 'public' / 'saints'; dst.mkdir(parents=True, exist_ok=True)  # 第二個參數：輸出到別的資料夾（預覽用）
 sheet.save(dst / f"{cfg['name']}.png", optimize=True)
 meta = {'w': CW, 'h': CH, 'fx': FX, 'fy': FY, 'anims': {k: [names.index(n) for n in v] for k, v in cfg['anims'].items()},
         'hit': {k: cfg['anims'][k].index(n) for k, n in cfg.get('hit', {}).items()}}  # 命中格在該動作裡的第幾格

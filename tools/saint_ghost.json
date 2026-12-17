@@ -1,0 +1,4 @@
+{"name": "ghost", "anchor": {"walk": "head"}, "body": 38, "colors": 20, "thin": true, "measure": "full",
+ "sheets": {"walk": ["C:/claude_project/_googleApi/nanoBanana/out/tomb_monk_walkwhip_20261217_223117/monk_walkwhip_2.png", ["w0","w1","w2","w3"], "w0"],
+            "over": ["C:/claude_project/_googleApi/nanoBanana/out/tomb_monk_over5_pose_whip5_20261217_222142/monk_over5_1.png", ["I","O7","O9","O11","O18"], "O18"]},
+ "anims": {"walk": ["w0","w1","w2","w3"], "fore": ["O7","O9","O11","O18"]}, "hit": {"fore": "O11"}}

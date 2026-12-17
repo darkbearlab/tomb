@@ -70,7 +70,7 @@ export const relicText = (h: Held) => {
 /** 一下揮擊：dur 總長、hit 第幾秒判定、reach 距離、arc 弧度（≥6 是整圈）、dmg 傷害、kb 擊退 */
 export interface Swing {
   dur: number; hit: number; reach: number; arc: number; dmg: number; kb: number;
-  side?: 'back' | 'both'; // 打哪邊：沒寫是正面，back 是背後，both 是前後各一道
+  side?: 'both'; // 打哪邊：沒寫是正面，both 是前後各一道
   lunge?: number;         // 出招頭 0.1 秒往前衝的速度（沒寫是 40）
 }
 export type Weapon = 'sword' | 'spear' | 'whip';
@@ -111,10 +111,10 @@ export const SAINTS: SaintDef[] = [
   },
   {
     id: 'ghost', name: '殉身的聖徒', type: '無敵型', b: 'ghost', bLabel: '無敵', col: '#b060c8', speed: 1.05, weapon: 'whip',
-    lines: ['B：短暫無敵，冷卻長，按空會露出破綻', '精準無敵：累積代幣，集滿 3 個進入強化型態', '鞭子：前後都打、範圍最大，但傷害低、幾乎不擊退。長按持續甩圈'],
+    lines: ['B：短暫無敵，冷卻長，按空會露出破綻', '精準無敵：累積代幣，集滿 3 個進入強化型態', '鞭子：第三下前後都打、範圍最大，但傷害低、幾乎不擊退。長按持續甩圈'],
     swings: [null,
       { dur: 0.26, hit: 0.1, reach: 32, arc: 1.2, dmg: 1, kb: 12 },
-      { dur: 0.26, hit: 0.1, reach: 32, arc: 1.2, dmg: 1, kb: 12, side: 'back' },
+      { dur: 0.26, hit: 0.1, reach: 32, arc: 1.2, dmg: 1, kb: 12 },
       { dur: 0.4, hit: 0.13, reach: 32, arc: 1.2, dmg: 1, kb: 20, side: 'both' },
       { dur: 0.5, hit: 0.16, reach: 36, arc: 6.3, dmg: 1, kb: 20 },
       { dur: 0.36, hit: 0.1, reach: 40, arc: 6.3, dmg: 2, kb: 30 }],

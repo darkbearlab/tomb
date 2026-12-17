@@ -111,10 +111,8 @@ function brain(): [number, boolean, boolean] {
       st.idle = 0;
       if (p.step === 0 && p.st === 'idle') st.idx = 0;
       const gaps = GAPS[bot.combo];
-      const next = [1, 2, bot.combo === '3' ? 3 : 4][st.idx % 3];
       st.wait = gaps[st.idx % 3]; st.idx++;
-      // 往背後打的那一下（鞭子第 2 下）要背對目標
-      return [sd.swings[next]?.side === 'back' ? (toward + 4) % 8 : toward, true, false];
+      return [toward, true, false];
     }
   }
   // kite：還沒聚夠就往遠離敵人的方向跑（避開牆）
