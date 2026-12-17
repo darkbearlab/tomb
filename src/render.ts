@@ -415,7 +415,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   for (const d of Object.keys(room.doors) as Dir4[]) layer.push([d === 'n' ? TILE : d === 's' ? rh : doorPos(d, rw, rh).y + TILE, 1, () => {
     const p = doorPos(d, rw, rh);
     const horiz = d === 'n' || d === 's';
-    const w = horiz ? 32 : TILE, h = horiz ? TILE : 32;
+    const w = horiz ? TILE * 2 : TILE, h = horiz ? TILE : TILE * 2;
     const to = G.run!.rooms[room.doors[d]!];
     if (art) drawDoor(c, d, to.opened, rw, rh);
     else {

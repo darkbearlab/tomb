@@ -1,8 +1,10 @@
 // 房間的美術：Codex 做的 2D 零件（tools/pack_tiles.py 打包成 public/tiles/atlas.png）。
-// 投影是「地板正方形、高度往上畫」：一格 16×16，高 1 公尺往上 11.3 px。
+// 投影是「地板正方形、高度往上畫」：零件是一格 16×16、高 1 公尺往上 11.3 px 畫的；
+// 遊戲裡一格是 TILE（20），所以每間房先用 16 px 的格子畫好，再整張用最近鄰放大 K 倍。
 // 圖還沒載入、或網址加 ?blocks 時，render.ts 照舊畫色塊。
 import CAT from './tiles.json';
 import { TILE } from './config';
+const T0 = 16, TILE0 = TILE, K = TILE / T0; // 零件原本的格子大小、放大倍率
 import { T_FLOOR, T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID } from './layout';
 import type { Room, Dir4 } from './map';
 
@@ -22,16 +24,28 @@ export const tilesReady = () => ready;
 const byMask = new Map<string, string>();
 for (const [k, s] of Object.entries(S)) if (s.m !== null) byMask.set(s.t! + s.m, k);
 
-/** 把零件的錨點（佔地範圍的底邊正中）放到 (x, y) */
-export function spr(c: Ctx, name: string, x: number, y: number) {
+/** 原尺寸畫零件：錨點（佔地範圍的底邊正中）放到 (x, y)，座標是 16 px 格子的 */
+function spr0(c: Ctx, name: string, x: number, y: number) {
   const s = S[name];
   if (!s) return;
   const [sx, sy, w, h] = s.r;
   c.drawImage(img, sx, sy, w, h, Math.round(x - s.a[0]), Math.round(y - s.a[1]), w, h);
 }
+/** 在遊戲座標畫零件（放大 K 倍） */
+export function spr(c: Ctx, name: string, x: number, y: number) {
+  const s = S[name];
+  if (!s) return;
+  const [sx, sy, w, h] = s.r;
+  c.drawImage(img, sx, sy, w, h, Math.round(x - s.a[0] * K), Math.round(y - s.a[1] * K), Math.round(w * K), Math.round(h * K));
+}
+/** 把 16 px 格子畫好的畫布用最近鄰放大 K 倍 */
+function up(cv: HTMLCanvasElement) {
+  const o = document.createElement('canvas'); o.width = Math.round(cv.width * K); o.height = Math.round(cv.height * K);
+  const x = o.getContext('2d')!; x.imageSmoothingEnabled = false; x.drawImage(cv, 0, 0, o.width, o.height); return o;
+}
 // ───────── 靜態的地面和牆：每間房算一次，畫進離屏畫布 ─────────
 
-const PAD = 32; // 北牆是高牆（2.25 公尺），牆頂會往上凸出房間外約 26 px
+const PAD = 32; // 北牆是高牆（2.25 公尺），牆頂會往上凸出房間外約 26 px（16 px 格子的；放大後是 PAD*K）
 /** 一列牆：key 是這一列的底邊（房間座標），用來和角色、聖棺依深度排序；cv 從 top 開始往下畫 */
 export interface WallRow { key: number; top: number; cv: HTMLCanvasElement }
 interface Cache { key: string; ground: HTMLCanvasElement; rows: WallRow[] }
@@ -81,8 +95,9 @@ const FACES = Object.keys(S).filter(k => S[k].p === 'north_face' && S[k].tier ==
 const pick = <T>(list: T[], r: number) => list[Math.min(list.length - 1, Math.floor(r * list.length))];
 
 /** des：0～1，越高越多地方是被褻瀆過的版本 */
-function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) => boolean, des: number): Cache {
-  const w = rw / TILE, h = rh / TILE, rows = fullRows(room, w, h), id = room.id;
+function build(room: Room, rw1: number, rh1: number, keep: (x: number, y: number) => boolean, des: number): Cache {
+  const w = rw1 / TILE0, h = rh1 / TILE0, rw = w * T0, rh = h * T0, rows = fullRows(room, w, h), id = room.id;
+  const TILE = T0; // 這個函式裡都用零件原本的 16 px 格子
   const mk = () => { const cv = document.createElement('canvas'); cv.width = rw; cv.height = rh + PAD; return cv; };
   const ground = mk();
   const g = ground.getContext('2d')!;
@@ -96,8 +111,8 @@ function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) 
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const ch = rows[y][x], bx = x * TILE + TILE / 2, by = (y + 1) * TILE;
     const fam = FAMILY[ch];
-    if (fam) { spr(g, byMask.get(fam + mask(rows, x, y, fam)) ?? 'floor_intact_base', bx, by); continue; }
-    spr(g, `floor_${FLOORS[Math.floor(hash(id, x, y) * FLOORS.length)]}_base`, bx, by);
+    if (fam) { spr0(g, byMask.get(fam + mask(rows, x, y, fam)) ?? 'floor_intact_base', bx, by); continue; }
+    spr0(g, `floor_${FLOORS[Math.floor(hash(id, x, y) * FLOORS.length)]}_base`, bx, by);
     if (ch === T_WALL) {
       // 北邊是高牆；東西牆在第 1 列往下降回一般高度
       let n: string;
@@ -117,8 +132,8 @@ function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) 
       // 雜物只沿著牆腳和柱腳，地板中間保持乾淨
       const wallN = rows[y - 1]?.[x] === T_WALL;
       const pillar = ([[0, -1], [1, 0], [0, 1], [-1, 0]] as const).some(([dx, dy]) => inner(x + dx, y + dy) && rows[y + dy][x + dx] === T_WALL);
-      if (wallN && hash(id + 3, x, y) < 0.3) spr(g, pick(byPlace('wall_foot', bad(x, y, 5)), hash(id + 4, x, y)), bx, by);
-      else if (pillar && hash(id + 6, x, y) < 0.22) spr(g, pick(byPlace('pillar_foot', bad(x, y, 8)), hash(id + 9, x, y)), bx, by);
+      if (wallN && hash(id + 3, x, y) < 0.3) spr0(g, pick(byPlace('wall_foot', bad(x, y, 5)), hash(id + 4, x, y)), bx, by);
+      else if (pillar && hash(id + 6, x, y) < 0.22) spr0(g, pick(byPlace('pillar_foot', bad(x, y, 8)), hash(id + 9, x, y)), bx, by);
     }
   }
   // 北牆的壁面：在門以外的直段由左往右排，偶爾留白；祭壇屏最多一面
@@ -146,9 +161,9 @@ function build(room: Room, rw: number, rh: number, keep: (x: number, y: number) 
       row = { key, top: key - ROW_UP, cv }; wrows.push(row);
       k = cv.getContext('2d')!; k.imageSmoothingEnabled = false; k.translate(0, -row.top);
     }
-    spr(k!, n, ax, key);
+    spr0(k!, n, ax, key);
   }
-  return { key: '', ground, rows: wrows };
+  return { key: '', ground: up(ground), rows: wrows.map(r => ({ key: r.key / T0 * TILE0, top: r.top * K, cv: up(r.cv) })) };
 }
 
 /** 畫地面（地板、坑、焦地、虛空、牆腳的雜物）。keep(x, y)：這格可以放雜物嗎；des：褻瀆程度 0～1 */
@@ -156,7 +171,7 @@ export function drawGround(c: Ctx, room: Room, rw: number, rh: number, keep: (x:
   const lv = Math.round(des * 4) / 4; // 分成幾段，褻瀆變了才重畫
   const key = room.id + '|' + rw + '|' + lv + '|' + room.grid.join('') + Object.keys(room.doors).join('');
   if (!cache || cache.key !== key) { cache = build(room, rw, rh, keep, lv * 0.85); cache.key = key; }
-  c.drawImage(cache.ground, 0, -PAD);
+  c.drawImage(cache.ground, 0, -PAD * K);
 }
 /** 牆、可破壞的牆和北牆的壁面，一列一張（要在 drawGround 之後、同一間房）。由北往南排好 */
 export function wallRows(): WallRow[] { return cache ? cache.rows : []; }

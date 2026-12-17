@@ -1,6 +1,6 @@
 // 所有可調的數值集中在這裡。標 [佔位] 的是還沒定案的暫定值。
 
-export const TILE = 16;
+export const TILE = 20; // 2026-12-17 從 16 放大 1.25 倍（角色變大，世界跟著放大）；地圖零件是 16 px 畫的，整張放大
 
 const q = new URLSearchParams(location.search);
 const num = (k: string, d: number) => {
@@ -36,10 +36,11 @@ export type SizeK = 'S' | 'M' | 'T' | 'L';
 // budget：這間房一波敵人的預算（每種敵人有自己的 cost，抽到預算用完為止）
 /** cost：點亮這間房要幾根蠟燭，也是房間裡蠟燭點的數量（每個點放一根，全部放滿才算點亮） */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number; budget: number }> = {
-  S: { w: 10, h: 8, cost: 1, base: 2, budget: 10 },  // 小：在熱區裡置中
-  M: { w: 14, h: 10, cost: 2, base: 3, budget: 14 }, // 中：剛好等於熱區
-  T: { w: 10, h: 14, cost: 2, base: 3, budget: 14 }, // 直長：往熱區下方延伸
-  L: { w: 20, h: 18, cost: 3, base: 5, budget: 22 }, // 大：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
+  // 格數含外牆，寬高都要偶數（門在正中間佔兩格）。一格 20 px
+  S: { w: 8, h: 6, cost: 1, base: 2, budget: 10 },   // 小 160×120：在熱區裡置中
+  M: { w: 10, h: 8, cost: 2, base: 3, budget: 14 },  // 中 200×160：熱區的高度
+  T: { w: 8, h: 12, cost: 2, base: 3, budget: 14 },  // 直長 160×240：往熱區下方延伸
+  L: { w: 16, h: 14, cost: 3, base: 5, budget: 22 }, // 大 320×280：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
 };
 
 /**
@@ -261,7 +262,7 @@ export const CARRY = { steps: 3, stepT: 0.28, stepLen: 7, fade: 0.25 };
 export const LAVA = { dmg: 1, first: 0.2, tick: 0.7, inv: 0.25 };
 
 /** 放了蠟燭但還沒全部放滿時，每個蠟燭點先照亮周圍幾格（只是畫面，放滿才有效果） */
-export const LAMP_GLOW = 3.2;
+export const LAMP_GLOW = 2.56; // 格（2026-12-17 一格 16→20 px，照像素換算，原本 3.2）
 
 /** 打完一間房，隔多久跳出結算畫面（讓最後一擊看得清楚） */
 export const CLEAR_DELAY = 0.3;

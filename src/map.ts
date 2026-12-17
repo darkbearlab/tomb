@@ -1,4 +1,4 @@
-import { SIZES, SizeK, PLAYER_HP, COFFIN_HP, FAST_TRAVEL_DES, DES, SHARD } from './config';
+import { TILE, SIZES, SizeK, PLAYER_HP, COFFIN_HP, FAST_TRAVEL_DES, DES, SHARD } from './config';
 import { Held, coffinDef } from './relics';
 import { buildLayout, roomTags } from './layout';
 import { SIZES as SZ, WAVE as WV, type RTag } from './config';
@@ -189,7 +189,7 @@ export function desecration(run: Run): number {
 /** 褻瀆夠低，抬棺才能穿過已點亮的房間（顯示到小數一位，比較也用同樣的精度，免得看起來一樣卻被擋） */
 export const canFastTravel = (run: Run) => Math.round(desecration(run) * 10) < FAST_TRAVEL_DES * 10;
 
-export const roomPx = (room: Room) => ({ rw: SIZES[room.size].w * 16, rh: SIZES[room.size].h * 16 });
+export const roomPx = (room: Room) => ({ rw: SIZES[room.size].w * TILE, rh: SIZES[room.size].h * TILE });
 
 /** 幫房間貼上地形標籤、算出預算（開局時、以及讀到舊存檔缺這兩欄時用） */
 export function tagRoom(r: Room) {
