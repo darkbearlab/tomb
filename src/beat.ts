@@ -37,8 +37,13 @@ export const RHYTHM: Partial<Record<EType, { every: number; phase: number; wind?
   bat: { every: 2, phase: 1 },                  // 反拍：專打兩拍之間
   defiler: { every: 6, phase: 0, wind: 1.5 },   // 三拍一次：和四拍的連段慢慢錯開
 };
-/** 試作裡各種敵人從第幾層開始出現。跳段子彈是另一個入口，只放會射的和當基準的雜兵 */
-export const BEAT_POOL: Partial<Record<EType, number>> = { grunt: 1, bat: 1, defiler: 2, spitter: 2, bomber: 3 };
+/**
+ * 正式模式各種敵人從第幾層開始出現。前五種有 sprite；後面的還是色塊（2026-12-17 加回來），排在後期、一層一兩種慢慢登場
+ */
+export const BEAT_POOL: Partial<Record<EType, number>> = {
+  grunt: 1, bat: 1, defiler: 2, spitter: 2, bomber: 3,
+  charger: 4, fouler: 5, basher: 6, turret: 6, nest: 7, hooker: 8, barrager: 9,
+};
 
 /** 譜面：● 按、━ 按住、◇ 放開、○ 空。畫面上的說明和實際判定都照這個 */
 export const CHARTS: { name: string; note: string; seq: string }[] = [
