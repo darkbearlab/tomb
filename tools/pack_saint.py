@@ -5,7 +5,8 @@
 # 設定格式：{"name": "guard", "body": 36, "colors": 24,
 #   "sheets": {"walk": ["<圖>", ["w0","w1","w2","w3"], "w0"], ...}   # 每張圖：路徑、從左到右各格的名字、量身高用的格子（量腳底到頭髮頂）
 #   "anims": {"walk": ["w0","w1","w2","w3"], "fore": [...], ...},    # 每個動作依序用哪幾格
-#   "hit": {"fore": "O10", ...}}                                     # 攻擊動作的命中格（關鍵格：打出去、停頓製造打擊感的那格），其他是補間
+#   "hit": {"fore": "O10", ...},
+#   "anchor": {"fore": "rear"}, "measure": "full"}                  # 支點（預設腳底中心）；measure=full 用整格高量身高（戴頭盔）                                     # 攻擊動作的命中格（關鍵格：打出去、停頓製造打擊感的那格），其他是補間
 # 需要 numpy、opencv-python、Pillow
 import sys, json, pathlib
 from collections import deque
@@ -59,7 +60,7 @@ for key, (path, names, ref) in cfg['sheets'].items():
         lo, hi = int(c.width * 0.3), int(c.width * 0.7); x = lo + int(np.argmin(col[lo:hi]))
         L, R = c.crop((0, 0, x, c.height)), c.crop((x, 0, c.width, c.height)); figs[j:j + 1] = [L.crop(L.getbbox()), R.crop(R.getbbox())]
     figs = dict(zip(names, figs))
-    r = figs[ref]; s = cfg['body'] / (r.height - hair_top(r))  # 同一張圖的格子用同一個比例
+    r = figs[ref]; s = cfg['body'] / (r.height - (0 if cfg.get('measure') == 'full' else hair_top(r)))  # 同一張圖的格子用同一個比例；戴頭盔量不到頭髮，用整格高
     for n, c in figs.items():
         c = degrain(c)
         sm = c.resize((max(1, round(c.width * s)), max(1, round(c.height * s))), Image.LANCZOS)
@@ -111,16 +112,27 @@ for n, a in frames.items():
 # ── 排版：每格同大小，腳底（最低那幾列的平均 x）放在同一點 ──
 def feet(a):
     al = a[:, :, 3] > 0; ys, xs = np.where(al); fy = ys.max(); return xs[ys >= fy - 2].mean(), fy
+def rear(a):
+    """後腳：腳底那幾列最左邊（朝右）那一團的中心"""
+    al = a[:, :, 3] > 0; ys, xs = np.where(al); fy = ys.max(); cols = np.where(al[fy - 2:fy + 1].any(0))[0]
+    g = np.split(cols, np.where(np.diff(cols) > 1)[0] + 1)[0]; return (g.min() + g.max()) / 2
+# 每格的支點 x：預設腳底中心；"anchor": {"動作": "rear"} 的動作改以後腳為支點（整段後腳不動），
+# 並平移到讓那個動作第一格的腳底中心和其他格對齊，從走路切過來不會跳
+ax = {n: feet(a)[0] for n, a in done.items()}
+for an, kind in cfg.get('anchor', {}).items():
+    if kind != 'rear': continue
+    seq = cfg['anims'][an]; off = feet(done[seq[0]])[0] - rear(done[seq[0]])
+    for n in seq: ax[n] = rear(done[n]) + off
 lx = rx = up = 0
-for a in done.values():
-    fx, fy = feet(a); lx = max(lx, fx); rx = max(rx, a.shape[1] - fx); up = max(up, fy)
+for n, a in done.items():
+    fy = feet(a)[1]; lx = max(lx, ax[n]); rx = max(rx, a.shape[1] - ax[n]); up = max(up, fy)
 FX, FY = int(np.ceil(lx)) + 1, int(up) + 1
 CW, CH = FX + int(np.ceil(rx)) + 1, FY + 2
 names = list(done)
 sheet = Image.new('RGBA', (CW * len(names), CH))
 for i, n in enumerate(names):
-    a = done[n]; fx, fy = feet(a)
-    sheet.alpha_composite(Image.fromarray(a, 'RGBA'), (i * CW + int(round(FX - fx)), FY - int(fy)))
+    a = done[n]; fy = feet(a)[1]
+    sheet.alpha_composite(Image.fromarray(a, 'RGBA'), (i * CW + int(round(FX - ax[n])), FY - int(fy)))
 dst = ROOT / 'public' / 'saints'; dst.mkdir(exist_ok=True)
 sheet.save(dst / f"{cfg['name']}.png", optimize=True)
 meta = {'w': CW, 'h': CH, 'fx': FX, 'fy': FY, 'anims': {k: [names.index(n) for n in v] for k, v in cfg['anims'].items()},

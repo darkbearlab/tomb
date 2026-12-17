@@ -113,7 +113,7 @@ export const facingOf = (e: object) => facing.get(e) ?? true;
 /** 聖徒 sprite：public/saints/<id>.png＋.json（`tools/pack_saint.py` 打包）。每格一樣大、朝右，腳底在 (fx, fy)；anims 是各動作用哪幾格 */
 interface SaintSheet { img: HTMLImageElement; white: HTMLCanvasElement | null; gray: HTMLCanvasElement | null; ok: boolean; w: number; h: number; fx: number; fy: number; anims: Record<string, number[]>; hit: Record<string, number> }
 const saintSheets: Record<string, SaintSheet> = {};
-if (!off) for (const id of ['guard']) {
+if (!off) for (const id of ['dash', 'guard']) {
   const s: SaintSheet = { img: new Image(), white: null, gray: null, ok: false, w: 0, h: 0, fx: 0, fy: 0, anims: {}, hit: {} };
   saintSheets[id] = s;
   fetch(`saints/${id}.json`).then(r => r.json()).then(m => {

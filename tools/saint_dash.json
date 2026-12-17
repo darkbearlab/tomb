@@ -1,0 +1,8 @@
+{"name": "dash", "body": 38, "colors": 24, "measure": "full",
+ "sheets": {
+  "walk": ["C:/claude_project/_googleApi/nanoBanana/out/tomb_knight_walk_spear_20261217_145204/knight_walk_spear_1.png", ["w1","w2","w3","w4"], "w4"],
+  "thrust": ["C:/claude_project/_googleApi/nanoBanana/out/tomb_knight_thrust_pose_spear_20261217_153942/knight_thrust_1.png", ["T5","T6","T9","T12"], "T5"]
+ },
+ "anims": {"walk": ["w4","w4","w3","w3"], "fore": ["T5","T6","T9","T12"], "back": ["T5","T6","T9","T12"]},
+ "hit": {"fore": "T9", "back": "T9"},
+ "anchor": {"fore": "rear", "back": "rear"}}

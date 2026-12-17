@@ -87,7 +87,7 @@ function saintAnim(p: typeof G.p): [string, number, boolean] {
   if (p.st === 'swing') {
     const sw = saint().swings[p.step]!, k = Math.min(1, p.t / sw.dur), h = Math.min(0.9, sw.hit / sw.dur);
     // 命中前把前面的格子平均播完，命中那一刻換到命中格並停住一段（打擊感），之後才播收招的格子
-    const id = saint().id, an = p.step % 2 === 0 ? 'back' : 'fore', n = saintAnimLen(id, an), H = saintHit(id, an), hold = 0.45 * (1 - h);
+    const id = saint().id, an = p.step % 2 === 0 ? 'back' : 'fore', n = saintAnimLen(id, an), H = saintHit(id, an), hold = 0.7 * (1 - h);
     const f = k < h ? Math.floor(k / h * H) : k < h + hold || H >= n - 1 ? H : H + 1 + Math.floor((k - h - hold) / (1 - h - hold) * (n - 1 - H));
     const cx = Math.cos(p.aim), right = Math.abs(cx) < 0.2 ? facingOf(p) : faceRight(p, cx);
     return [an, Math.min(n - 1, f), right];
