@@ -10,6 +10,7 @@ export const settings = {
   btn: 1.3, // 按鈕大小倍率
   vol: 1,   // 音量 0～1
   stats: true, // 記錄戰鬥統計（設定裡可以關）
+  auto: false, // 自動駕駛（主選單的開關；不讀回來，重新開遊戲一定是關的）
   // 按鈕位置：相對於預設位置的位移（遊戲像素）
   pos: { pad: { x: 0, y: 0 }, A: { x: 0, y: 0 }, B: { x: 0, y: 0 } } as Record<BtnKey, Off>,
 };

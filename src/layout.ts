@@ -15,7 +15,7 @@
 // 模板只畫牆內的範圍，寬高是房間格數各減 2。進房間前會隨機左右、上下鏡射，
 // 然後把能用的門口強制清成地板（哪些門能用見 templateDoors）。
 
-import { TILE, SIZES, SizeK, type RTag } from './config';
+import { TILE, SIZES, SizeK, type RTag, lampNeed } from './config';
 import type { Room, Dir4 } from './map';
 
 export const T_FLOOR = '.', T_WALL = '#', T_BREAK = 'x', T_PIT = 'o', T_LAVA = '~', T_VOID = '_';
@@ -364,35 +364,33 @@ export function reach(g: string[], sx: number, sy: number): Set<string> {
   return seen;
 }
 
+/** 蠟燭點（往左）和聖泉（往右）依序試的格子，相對聖棺（dx 是往外的距離）。都放不下才放到聖棺上方／下方 */
+const SLOTS: [number, number][] = [[2, 0], [3, 0], [2, -1], [3, -1], [2, 1], [3, 1], [4, 0], [4, -1], [4, 1]];
 /**
- * 幫房間決定蠟燭點和聖泉放哪一格（已經有的不動）。只放在從聖棺走得到、不在門口的地板上。
- * 第一個蠟燭點離左上角最近，聖泉離右上角最近，其餘的蠟燭點盡量離已經擺好的東西遠，所以會散在房間各區。
+ * 幫房間決定蠟燭點和聖泉放哪一格：蠟燭點一律在聖棺左邊排開，聖泉在右邊（模板裡畫的 L、F 不再使用）。
+ * 聖棺四周一圈和這些格子都清成地板。結果只看格局和聖棺位置，所以讀檔時重算也一樣
  */
 export function placeFixtures(room: Room) {
-  const g = room.grid, ih = g.length, iw = g[0].length;
-  const cx = room.cx - 1, cy = room.cy - 1, need = SIZES[room.size].cost;
-  const ok = reach(g, cx, cy), doors = new Set(forcedClear(iw, ih).map(p => p.join()));
-  if (!Array.isArray(room.lamps)) room.lamps = [];
-  room.lamps.length = Math.min(room.lamps.length, need);
-  const taken = () => [...room.lamps, ...(Array.isArray(room.fontAt) ? [room.fontAt] : [])];
-  /** score 越小越好 */
-  const pick = (score: (x: number, y: number) => number): [number, number] => {
-    let best: [number, number] = [room.cx, room.cy + 1], bs = Infinity;
-    const used = taken();
-    for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
-      if (g[y][x] !== T_FLOOR || !ok.has(`${x},${y}`) || doors.has(`${x},${y}`) || (x === cx && y === cy)) continue;
-      if (used.some(t => t[0] === x + 1 && t[1] === y + 1)) continue;
-      const s = score(x, y);
-      if (s < bs) { bs = s; best = [x + 1, y + 1]; }
-    }
-    return best;
+  const g = room.grid.map(r => [...r]), ih = g.length, iw = g[0].length;
+  const cx = room.cx - 1, cy = room.cy - 1, need = lampNeed(room.size, room.row);
+  const doors = new Set(forcedClear(iw, ih).map(p => p.join()));
+  const used = new Set<string>([`${cx},${cy}`]);
+  const free = (x: number, y: number) => x >= 0 && y >= 0 && x < iw && y < ih && !doors.has(`${x},${y}`) && !used.has(`${x},${y}`);
+  const take = (cands: [number, number][], n: number) => {
+    const out: [number, number][] = [];
+    for (const [x, y] of cands) { if (out.length >= n) break; if (free(x, y)) { used.add(`${x},${y}`); out.push([x, y]); } }
+    return out;
   };
-  if (!room.lamps.length) room.lamps.push(pick((x, y) => x * x + y * y));
-  if (!Array.isArray(room.fontAt)) room.fontAt = pick((x, y) => (x - iw + 1) ** 2 + y * y);
-  while (room.lamps.length < need) {
-    const used = [...taken(), [room.cx, room.cy] as [number, number]];
-    room.lamps.push(pick((x, y) => -Math.min(...used.map(t => (t[0] - 1 - x) ** 2 + (t[1] - 1 - y) ** 2))));
-  }
+  const side = (k: number) => SLOTS.map(([dx, dy]) => [cx + k * dx, cy + dy] as [number, number]);
+  const lamps = take([...side(-1), [cx, cy - 2], [cx - 1, cy - 2], [cx + 1, cy - 2], ...side(1)], need);
+  const font = take([...side(1), [cx, cy + 2], [cx, cy - 2], ...side(-1)], 1)[0] ?? [cx + 1, cy + 1];
+  // 清出地板：聖棺四周一圈、每個點，以及點和聖棺之間那一格
+  const clear = (x: number, y: number) => { if (x >= 0 && y >= 0 && x < iw && y < ih) g[y][x] = T_FLOOR; };
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) clear(cx + dx, cy + dy);
+  for (const [x, y] of [...lamps, font]) { clear(x, y); clear(x + Math.sign(cx - x), y); }
+  room.grid = g.map(r => r.join(''));
+  room.lamps = lamps.map(([x, y]) => [x + 1, y + 1] as [number, number]);
+  room.fontAt = [font[0] + 1, font[1] + 1];
   if (!Array.isArray(room.lampOn) || room.lampOn.length !== room.lamps.length) room.lampOn = room.lamps.map(() => !!room.lit);
 }
 /** 格子（含牆座標）中心的像素位置 */

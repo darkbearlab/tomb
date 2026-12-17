@@ -2,14 +2,17 @@
 // 主控台：__bot(true) 讓機器人接手目前這一局；__sim({...}) 在背景跑模擬，結果放在 __simOut。
 //
 // 機器人很單純：追最近的敵人（打聖棺的優先），進到攻擊距離就照拍子出 1-2-3 連段（或 1-2-重擊），
-// 有攻擊快打到自己就按 B（疾行往反方向衝、持盾舉盾、殉身無敵）。不點燈、不抬棺。
+// 有攻擊快打到自己就按 B（疾行往反方向衝、持盾舉盾、殉身無敵）。
+// 打完之後：撿蠟燭（缺血缺燭火才撿愛心、燭火），蠟燭夠就點燈，再抬棺走地圖預設的去向（不撿聖物、不洗聖物）。
+// 主選單的「自動駕駛」就是開它（不開無敵）。
 
-import { G, saint, cur, cpos, update, hooks, simRoom, threatened, pickWave } from './game';
-import { EDEF, bodyR, SIZES, type EType, type SizeK } from './config';
+import { G, saint, cur, cpos, update, hooks, simRoom, threatened, pickWave, coffinMax, COFFIN_R } from './game';
+import { EDEF, bodyR, SIZES, PLAYER_HP, type EType, type SizeK } from './config';
+import { settings } from './settings';
 import { beat, BEAT } from './beat';
 import { setBot, endFrame } from './input';
 import { snap8, DX, DY } from './view';
-import { nextStep, blocked } from './layout';
+import { nextStep, blocked, tileCenter } from './layout';
 import { beginSim, endSim, summary, ATK, type Tally } from './stats';
 
 /**
@@ -19,18 +22,64 @@ import { beginSim, endSim, summary, ATK, type Tally } from './stats';
 export const bot = { on: false, god: false, combo: '3' as '3' | '4', style: 'rush' as Style, gather: 3, defend: true };
 /** coffin＝守在聖棺旁，只打靠近聖棺的（48 px 內），沒人就回到聖棺邊 */
 type Style = 'rush' | 'kite' | 'coffin';
-const st = { lastGrid: -1, wait: 0, idx: 0, bOff: 0, guard: 0, idle: 0 };
+const st = { lastGrid: -1, wait: 0, idx: 0, bOff: 0, guard: 0, idle: 0, aCool: 0, prepT: 0 };
 /** 連段每一下之後隔幾格再按：1-2-3 是 2,1,2；1-2-重擊 是 2,2,2 */
 const GAPS = { 3: [2, 1, 2], 4: [2, 2, 2] };
 
+/** 按一下 A：兩次之間隔 0.55 秒以上（遊戲要 A 的間隔夠長才算互動，不是連打） */
+function pressA(): boolean {
+  if (st.aCool > 0) return false;
+  st.aCool = 33;
+  return true;
+}
+
+/** 戰鬥以外：結算、地圖確認、聖物畫面，以及整備階段的撿東西、點燈、抬棺 */
+function outside(): [number, boolean, boolean] {
+  const none: [number, boolean, boolean] = [-1, false, false];
+  if (G.mode === 'tut') return none;
+  if (G.screen === 'clear' || G.screen === 'map') return [-1, pressA(), false];
+  if (G.screen === 'relics') return [-1, false, st.aCool <= 0 && (st.aCool = 33) > 0];
+  if (G.screen !== 'play' || G.phase !== 'prep' || G.trans || G.finish) { st.prepT = 0; return none; }
+  st.prepT++;
+  const p = G.p, room = cur(), run = G.run!;
+  const go = (x: number, y: number, near: number): [number, boolean, boolean] => {
+    if (Math.hypot(x - p.x, y - p.y) <= near) return [-1, pressA(), false];
+    const n = nextStep(room, p.x, p.y, x, y, false);
+    return [snap8(n.x - p.x, n.y - p.y), false, false];
+  };
+  const stuck = st.prepT > 60 * 20; // 20 秒還沒弄完就直接去抬棺
+  // 撿東西：走過去就撿到
+  let best: { x: number; y: number } | null = null, bd = 1e9;
+  if (!stuck) for (const it of room.items) {
+    if (!(it.t === 'candle' || (it.t === 'heart' && run.hp < PLAYER_HP) || (it.t === 'flame' && run.coffin < coffinMax()))) continue;
+    const d = Math.hypot(it.x - p.x, it.y - p.y);
+    if (d < bd) { bd = d; best = it; }
+  }
+  if (best) { const n = nextStep(room, p.x, p.y, best.x, best.y, false); return [snap8(n.x - p.x, n.y - p.y), false, false]; }
+  // 點燈：身上的蠟燭夠點完這間才去
+  const unlit = room.lamps.filter((_, i) => !room.lampOn[i]);
+  if (!stuck && unlit.length && run.candles >= unlit.length) {
+    let lb = unlit[0], ld = 1e9;
+    for (const t of unlit) { const q = tileCenter(t), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < ld) { ld = d; lb = t; } }
+    const q = tileCenter(lb);
+    return go(q.x, q.y + 10, 8);
+  }
+  // 抬棺：從聖棺上方或下方靠近（左右是蠟燭點和聖泉，站那裡會先互動到它們）
+  const c = cpos(), up = p.y < c.y;
+  return go(c.x, c.y + (up ? -1 : 1) * (COFFIN_R + 9), 5);
+}
+
 function brain(): [number, boolean, boolean] {
-  if (G.screen !== 'play' || G.phase !== 'combat' || G.finish) return [-1, false, false];
+  if (st.aCool > 0) st.aCool--;
+  if (G.screen !== 'play' || G.phase !== 'combat' || G.finish) return outside();
   const p = G.p, sd = saint();
   const live = G.enemies.filter(e => e.hp > 0 && e.st !== 'spawn');
   if (!live.length) return [-1, false, false];
   let tg = live[0], best = 1e9;
   for (const e of live) {
-    const s = Math.hypot(e.x - p.x, e.y - p.y) - (e.aim === 'c' ? 24 : 0);
+    // 打聖棺的、靠近聖棺的優先（自動駕駛不能只顧自己）
+    const c = cpos(), nc = Math.hypot(e.x - c.x, e.y - c.y) < 44;
+    const s = Math.hypot(e.x - p.x, e.y - p.y) - (e.aim === 'c' ? 24 : 0) - (nc ? 40 : 0);
     if (s < best) { best = s; tg = e; }
   }
   const dx = tg.x - p.x, dy = tg.y - p.y, d = Math.hypot(dx, dy);
@@ -105,6 +154,9 @@ export function setBotOn(on: boolean, god = false) {
   hooks.pre = on ? tick : undefined;
   if (!on) setBot(false);
 }
+
+// 主選單的「自動駕駛」開關
+hooks.auto = (on: boolean) => { bot.combo = '3'; bot.style = 'rush'; bot.defend = true; setBotOn(on, false); };
 
 // ───────────── 模擬 ─────────────
 

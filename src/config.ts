@@ -42,6 +42,13 @@ export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: nu
   L: { w: 20, h: 18, cost: 3, base: 5, budget: 22 }, // 大：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
 };
 
+/**
+ * 蠟燭點的數量＝房間大小的 cost；深度 deepRow（0 起算）以後，中、直長、大房再多 deepAdd 個。
+ * 房間裡放的蠟燭固定是 cost − 1（至少 1），所以越深越吃緊（2026-12-17 依蠟燭經濟模擬）
+ */
+export const LAMP = { deepRow: 6, deepAdd: 1 };
+export const lampNeed = (size: SizeK, row: number) => SIZES[size].cost + (size !== 'S' && row >= LAMP.deepRow ? LAMP.deepAdd : 0);
+
 // 生命以「半格」為單位
 export const PLAYER_HP = 16; // 8 顆愛心（2026-12-17 從 5 顆放寬：上限加大、回血不變，做出慢慢被拖垮的感覺）
 export const COFFIN_HP = 12; // 6 盞燭火
@@ -257,7 +264,7 @@ export const FINISH = { win: 1.2, lose: 1.5, from: 0.1, to: 0.35 };
 /** 敗北演出：字樣幾秒後開始轉黑、轉黑花多久、全黑後停多久才進結算 */
 export const DEATH = { hold: 1.1, fade: 0.9, black: 0.5 };
 
-export const DROP = { heart: 0.1, flame: 0.07, candle: 0.08, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };
+export const DROP = { heart: 0.05, flame: 0.07, candle: 0.05, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };
 
 // 聖人的位階：越高階的聖人，佔據他聖墓的殘黨越強（聖人本身強度差不多，差在關卡）
 // budget：每波預算倍率；hp：敵人血量倍率；early：強敵提早幾層出現

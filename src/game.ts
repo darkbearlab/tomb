@@ -273,6 +273,7 @@ export function startNew() {
 export const titleItems = () => [
   ...(hasSaved(BEAT_KEY) ? [{ id: 'beatResume', label: '繼續' }, { id: 'beat', label: '重新開始' }] : [{ id: 'beat', label: '開始' }]),
   { id: 'tut', label: '教學' },
+  { id: 'auto', label: `自動駕駛：${settings.auto ? '開' : '關'}` },
   // 封存的正式模式
   ...(!CLASSIC ? [] : G.hasSave ? [{ id: 'resume', label: '舊版：繼續' }, { id: 'new', label: '舊版：重新開始' }] : [{ id: 'new', label: '舊版（無節拍）' }]),
 ];
@@ -288,7 +289,7 @@ function setBeat(on: boolean) {
 }
 
 /** 給機器人用：每一格 update 開頭先呼叫（見 bot.ts） */
-export const hooks: { pre?: () => void } = {};
+export const hooks: { pre?: () => void; auto?: (on: boolean) => void } = {};
 
 /**
  * 模擬用：用指定的聖徒開一局節拍版，把目前這間房改成指定大小、重抽格局，
@@ -518,8 +519,7 @@ function genLoot(room: Room) {
     const { x, y } = freeSpot(room, (x, y) => Math.hypot(x - c.x, y - c.y) > 26, 6);
     room.items.push({ t, x, y });
   };
-  const cost = SIZES[room.size].cost;
-  const candles = Math.max(1, cost - (Math.random() < 0.45 ? 1 : 0));
+  const candles = Math.max(1, SIZES[room.size].cost - 1); // 比點燈需要的少（見 LAMP）
   for (let i = 0; i < candles; i++) put('candle');
   if (Math.random() < 0.35) put('heart');
   if (Math.random() < 0.3) put('flame');
@@ -1820,6 +1820,7 @@ export function update(dt: number) {
       if (id === 'resume') resume();
       else if (id === 'beatResume') { setBeat(true); setSaveDisabled(TEST.on); resume(); }
       else if (id === 'tut') { setBeat(true); startTutorial(); }
+      else if (id === 'auto') { settings.auto = !settings.auto; hooks.auto?.(settings.auto); sfx.cue(); }
       else { setBeat(id === 'beat'); setSaveDisabled(TEST.on); g.story = 0; go(id === 'beat' ? 'story' : 'saint'); }
     }
     return;
