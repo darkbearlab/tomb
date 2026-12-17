@@ -153,7 +153,7 @@ export function drawSaintShadow(c: Ctx, id: string, anim: string, f: number) {
  * 待機呼吸：從頭頂往下 1/5 和 1/2 兩條摺線，上面兩段往下摺（蓋住下面一段的頂端）。
  * breathe 是 0～1；頭頂那段最多降 top px、中段最多降 mid px，腰以下不動
  */
-export const BREATH = { cut1: 1 / 5, cut2: 1 / 2, top: 2, mid: 1 };
+export const BREATH = { cut1: 1 / 5, cut2: 1 / 2, top: 2, mid: 1, nudge1: { guard: 2 } as Record<string, number> }; // nudge1：上面那條摺線再往下幾 px（各聖徒）
 /** 畫聖徒一格：(x, y) 是腳底；look = 'white' 閃白、'gray' 被震開；breathe 見 BREATH */
 export function drawSaint(c: Ctx, id: string, anim: string, f: number, x: number, y: number, right: boolean, look?: 'white' | 'gray', breathe = 0) {
   const s = saintSheets[id]; if (!s?.ok) return;
@@ -164,7 +164,7 @@ export function drawSaint(c: Ctx, id: string, anim: string, f: number, x: number
   const d1 = Math.round(BREATH.top * breathe), d2 = Math.round(BREATH.mid * breathe);
   if (!d1 && !d2) c.drawImage(src, i * s.w, 0, s.w, s.h, -s.fx, -s.fy, s.w, s.h);
   else {
-    const top = s.tops[i] ?? 0, H = s.fy - top, y1 = Math.round(top + H * BREATH.cut1), y2 = Math.round(top + H * BREATH.cut2);
+    const top = s.tops[i] ?? 0, H = s.fy - top, y1 = Math.round(top + H * BREATH.cut1) + (BREATH.nudge1[id] ?? 0), y2 = Math.round(top + H * BREATH.cut2);
     const band = (a: number, b: number, dy: number) => c.drawImage(src, i * s.w, a, s.w, b - a, -s.fx, a - s.fy + dy, s.w, b - a);
     band(y2, s.h, 0); band(y1, y2, d2); band(0, y1, d1); // 由下往上畫，上面那段蓋住下面
   }
