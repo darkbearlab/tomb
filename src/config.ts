@@ -207,10 +207,10 @@ export const THREAT = { perDmg: 5, decay: 1.5 };
  * 對聖棺的傷害（單位：燭火一盞）。和對玩家的傷害分開算，而且不吃深度加成。
  * 每次攻擊在敵人出手前就決定了目標；目標是聖棺的算「瞄準」，目標是玩家卻碰到聖棺的算「波及」。
  *   aimed：瞄準聖棺時的預設傷害（個別敵人用 EDEF 的 cdmg 蓋掉，例如褻瀆者）
- *   splash：波及時，近戰、爆炸、衝撞打幾成（至少 min）
+ *   splash：波及時，近戰、爆炸、衝撞打幾成（至少 min）。0 = 沒有驚嘆號的攻擊碰到聖棺不扣（2026-12-17：原本至少 1，等於和瞄準一樣，聖棺被流彈磨死）
  *   splashShot：波及的子彈打多少。0 = 子彈被聖棺擋下來、不扣耐久，聖棺可以當掩體
  */
-export const COFFIN_DMG = { aimed: 1, splash: 0.5, min: 1, splashShot: 0 };
+export const COFFIN_DMG = { aimed: 1, splash: 0, min: 0, splashShot: 0 };
 /** 這種敵人打聖棺扣幾盞。aimed = 這一下是不是衝著聖棺來的 */
 export const coffinDmg = (t: EType, aimed: boolean) => {
   const base = EDEF[t].cdmg ?? COFFIN_DMG.aimed;

@@ -823,6 +823,7 @@ function hurtPlayer(dmg: number, fromX: number, fromY: number, push = 0): boolea
 
 function hurtCoffin(dmg: number) {
   if (G.finish) return;
+  if (dmg <= 0) { const c = cpos(); addFx('spark', c.x, c.y - 10, 0.15, 5, '#cfc9ba'); sfx.step(); return; } // 波及：聖棺擋下，不扣
   G.run!.coffin -= dmg; addStat('coffinHurt', dmg);
   G.coffinFlash = 0.25; G.shake = Math.max(G.shake, 0.12);
   { const c = cpos(); addFx('spark', c.x, c.y - 14, 0.3, 9, '#ffb347'); }
