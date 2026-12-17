@@ -111,10 +111,10 @@ export function faceRight(e: object, dx: number) {
 export const facingOf = (e: object) => facing.get(e) ?? true;
 
 /** 聖徒 sprite：public/saints/<id>.png＋.json（`tools/pack_saint.py` 打包）。每格一樣大、朝右，腳底在 (fx, fy)；anims 是各動作用哪幾格 */
-interface SaintSheet { img: HTMLImageElement; white: HTMLCanvasElement | null; gray: HTMLCanvasElement | null; ok: boolean; w: number; h: number; fx: number; fy: number; anims: Record<string, number[]> }
+interface SaintSheet { img: HTMLImageElement; white: HTMLCanvasElement | null; gray: HTMLCanvasElement | null; ok: boolean; w: number; h: number; fx: number; fy: number; anims: Record<string, number[]>; hit: Record<string, number> }
 const saintSheets: Record<string, SaintSheet> = {};
 if (!off) for (const id of ['guard']) {
-  const s: SaintSheet = { img: new Image(), white: null, gray: null, ok: false, w: 0, h: 0, fx: 0, fy: 0, anims: {} };
+  const s: SaintSheet = { img: new Image(), white: null, gray: null, ok: false, w: 0, h: 0, fx: 0, fy: 0, anims: {}, hit: {} };
   saintSheets[id] = s;
   fetch(`saints/${id}.json`).then(r => r.json()).then(m => {
     Object.assign(s, m);
@@ -124,6 +124,8 @@ if (!off) for (const id of ['guard']) {
 }
 export const hasSaint = (id: string) => !!saintSheets[id]?.ok;
 export const saintAnimLen = (id: string, anim: string) => saintSheets[id]?.anims[anim]?.length ?? 0;
+/** 攻擊動作的命中格（打出去、停頓製造打擊感的關鍵格）是第幾格；沒寫就當中間那格 */
+export const saintHit = (id: string, anim: string) => saintSheets[id]?.hit?.[anim] ?? Math.floor(saintAnimLen(id, anim) / 2);
 /** 畫聖徒一格：(x, y) 是腳底；look = 'white' 閃白、'gray' 被震開 */
 export function drawSaint(c: Ctx, id: string, anim: string, f: number, x: number, y: number, right: boolean, look?: 'white' | 'gray') {
   const s = saintSheets[id]; if (!s?.ok) return;

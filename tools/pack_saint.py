@@ -4,7 +4,8 @@
 # 用法：python tools/pack_saint.py <設定.json>
 # 設定格式：{"name": "guard", "body": 36, "colors": 24,
 #   "sheets": {"walk": ["<圖>", ["w0","w1","w2","w3"], "w0"], ...}   # 每張圖：路徑、從左到右各格的名字、量身高用的格子（量腳底到頭髮頂）
-#   "anims": {"walk": ["w0","w1","w2","w3"], "fore": [...], ...}}    # 每個動作依序用哪幾格
+#   "anims": {"walk": ["w0","w1","w2","w3"], "fore": [...], ...},    # 每個動作依序用哪幾格
+#   "hit": {"fore": "O10", ...}}                                     # 攻擊動作的命中格（關鍵格：打出去、停頓製造打擊感的那格），其他是補間
 # 需要 numpy、opencv-python、Pillow
 import sys, json, pathlib
 from collections import deque
@@ -122,6 +123,7 @@ for i, n in enumerate(names):
     sheet.alpha_composite(Image.fromarray(a, 'RGBA'), (i * CW + int(round(FX - fx)), FY - int(fy)))
 dst = ROOT / 'public' / 'saints'; dst.mkdir(exist_ok=True)
 sheet.save(dst / f"{cfg['name']}.png", optimize=True)
-meta = {'w': CW, 'h': CH, 'fx': FX, 'fy': FY, 'anims': {k: [names.index(n) for n in v] for k, v in cfg['anims'].items()}}
+meta = {'w': CW, 'h': CH, 'fx': FX, 'fy': FY, 'anims': {k: [names.index(n) for n in v] for k, v in cfg['anims'].items()},
+        'hit': {k: cfg['anims'][k].index(n) for k, n in cfg.get('hit', {}).items()}}  # 命中格在該動作裡的第幾格
 (dst / f"{cfg['name']}.json").write_text(json.dumps(meta), encoding='utf8')
 print(dst / f"{cfg['name']}.png", sheet.size, meta)
