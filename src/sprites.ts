@@ -113,10 +113,10 @@ export function faceRight(e: object, dx: number) {
 export const facingOf = (e: object) => facing.get(e) ?? true;
 
 /** 聖徒 sprite：public/saints/<id>.png＋.json（`tools/pack_saint.py` 打包）。每格一樣大、朝右，腳底在 (fx, fy)；anims 是各動作用哪幾格 */
-interface SaintSheet { img: HTMLImageElement; white: HTMLCanvasElement | null; gray: HTMLCanvasElement | null; taper: HTMLCanvasElement | null; ok: boolean; w: number; h: number; fx: number; fy: number; anims: Record<string, number[]>; hit: Record<string, number> }
+interface SaintSheet { img: HTMLImageElement; white: HTMLCanvasElement | null; gray: HTMLCanvasElement | null; taper: HTMLCanvasElement | null; tops: number[]; ok: boolean; w: number; h: number; fx: number; fy: number; anims: Record<string, number[]>; hit: Record<string, number> }
 const saintSheets: Record<string, SaintSheet> = {};
 if (!off) for (const id of ['dash', 'guard']) {
-  const s: SaintSheet = { img: new Image(), white: null, gray: null, taper: null, ok: false, w: 0, h: 0, fx: 0, fy: 0, anims: {}, hit: {} };
+  const s: SaintSheet = { img: new Image(), white: null, gray: null, taper: null, tops: [], ok: false, w: 0, h: 0, fx: 0, fy: 0, anims: {}, hit: {} };
   saintSheets[id] = s;
   fetch(`saints/${id}.json`).then(r => r.json()).then(m => {
     Object.assign(s, m);
@@ -127,6 +127,13 @@ if (!off) for (const id of ['dash', 'guard']) {
       for (let i = 0; i < s.img.width / s.w; i++) for (let y = 0; y < s.h; y++) {
         const k = 0.5 + 0.5 * Math.min(1, Math.max(0, s.fy - y) / 12), x0 = i * s.w;
         tx.drawImage(black, x0, y, s.w, 1, x0 + s.fx * (1 - k), y, s.w * k, 1);
+      }
+      // 每格頭頂（最上面不透明的一列），呼吸分段用
+      const al = tx.getImageData(0, 0, tp.width, tp.height).data;
+      for (let i = 0; i < s.img.width / s.w; i++) {
+        let t = 0;
+        find: for (; t < s.h; t++) for (let x = i * s.w; x < (i + 1) * s.w; x++) if (al[(t * tp.width + x) * 4 + 3] > 0) break find;
+        s.tops.push(t);
       }
       s.taper = tp; s.ok = true; };
     s.img.src = `saints/${id}.png`;
@@ -142,13 +149,24 @@ export function drawSaintShadow(c: Ctx, id: string, anim: string, f: number) {
   const list = s.anims[anim] ?? s.anims.walk, i = list[Math.max(0, Math.min(list.length - 1, f))];
   c.drawImage(s.taper, i * s.w, 0, s.w, s.h, -s.fx, -s.fy, s.w, s.h);
 }
-/** 畫聖徒一格：(x, y) 是腳底；look = 'white' 閃白、'gray' 被震開 */
-export function drawSaint(c: Ctx, id: string, anim: string, f: number, x: number, y: number, right: boolean, look?: 'white' | 'gray') {
+/**
+ * 待機呼吸：從頭頂往下 1/5 和 1/2 兩條摺線，上面兩段往下摺（蓋住下面一段的頂端）。
+ * breathe 是 0～1；頭頂那段最多降 top px、中段最多降 mid px，腰以下不動
+ */
+export const BREATH = { cut1: 1 / 5, cut2: 1 / 2, top: 2, mid: 1 };
+/** 畫聖徒一格：(x, y) 是腳底；look = 'white' 閃白、'gray' 被震開；breathe 見 BREATH */
+export function drawSaint(c: Ctx, id: string, anim: string, f: number, x: number, y: number, right: boolean, look?: 'white' | 'gray', breathe = 0) {
   const s = saintSheets[id]; if (!s?.ok) return;
   const list = s.anims[anim] ?? s.anims.walk, i = list[Math.max(0, Math.min(list.length - 1, f))];
   const src = look === 'white' ? s.white! : look === 'gray' ? s.gray! : s.img;
   c.save(); c.translate(Math.round(x), Math.round(y));
   if (!right) c.scale(-1, 1);
-  c.drawImage(src, i * s.w, 0, s.w, s.h, -s.fx, -s.fy, s.w, s.h);
+  const d1 = Math.round(BREATH.top * breathe), d2 = Math.round(BREATH.mid * breathe);
+  if (!d1 && !d2) c.drawImage(src, i * s.w, 0, s.w, s.h, -s.fx, -s.fy, s.w, s.h);
+  else {
+    const top = s.tops[i] ?? 0, H = s.fy - top, y1 = Math.round(top + H * BREATH.cut1), y2 = Math.round(top + H * BREATH.cut2);
+    const band = (a: number, b: number, dy: number) => c.drawImage(src, i * s.w, a, s.w, b - a, -s.fx, a - s.fy + dy, s.w, b - a);
+    band(y2, s.h, 0); band(y1, y2, d2); band(0, y1, d1); // 由下往上畫，上面那段蓋住下面
+  }
   c.restore();
 }

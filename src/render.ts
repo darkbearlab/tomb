@@ -734,7 +734,13 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, p.x - 8, p.y - 9, 16, 18, '#e0a0ff'); c.globalAlpha = 1;
     }
     if (p.st === 'ghost') c.globalAlpha = 0.45;
-    if (hasSaint(saint().id)) { const [an, f, right] = saintNow ?? saintAnim(p); saintNow = null; drawSaint(c, saint().id, an, f, p.x, p.y + 6, right, p.cueT > 0 ? 'white' : p.st === 'stagger' ? 'gray' : undefined); }
+    if (hasSaint(saint().id)) {
+      const [an, f, right] = saintNow ?? saintAnim(p); saintNow = null;
+      // 站著不動時呼吸：一拍一次（拍點最低）；沒有節拍時用 1.1 秒一次
+      const idle = an === 'walk' && f === 0 && (p.st === 'idle' || p.st === 'guard') && performance.now() - moveT >= 80;
+      const br = !idle ? 0 : beat.on && beat.vis > 0 ? sink() : 0.5 - 0.5 * Math.cos(performance.now() / 1100 * Math.PI * 2);
+      drawSaint(c, saint().id, an, f, p.x, p.y + 6, right, p.cueT > 0 ? 'white' : p.st === 'stagger' ? 'gray' : undefined, br);
+    }
     else rect(c, p.x - 5, p.y - 6, 10, 12, col);
     c.globalAlpha = 1;
     if (p.st === 'ghost') { c.strokeStyle = '#e0a0ff'; c.lineWidth = 1; c.strokeRect(p.x - 7.5, p.y - 8.5, 15, 17); }
