@@ -128,6 +128,21 @@ function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
 function footAO(c: Ctx, x: number, y: number, rx: number, a = 0.55) {
   c.save(); c.globalAlpha = a; c.fillStyle = '#050309'; c.beginPath(); c.ellipse(x, y, rx, Math.max(1.5, rx * 0.36), 0, 0, Math.PI * 2); c.fill(); c.restore();
 }
+/**
+ * 面向光圈：腳底一圈扁橢圓，前緣一個箭頭。平常指搖桿（面向）方向；出招時指這一刀實際砍的方向（輔助瞄準之後的 p.aim）。
+ * 顏色淡金、亮度固定（藍色留給精準時機、亮度不跟拍子）
+ */
+const RING = { rx: 11, ry: 4.5, col: '#f2e3b0' };
+function facingRing(c: Ctx, p: typeof G.p) {
+  if (p.st === 'ghost' || G.finish?.k === 'saint') return;
+  const a = p.st === 'swing' || p.st === 'charge' ? p.aim : p.dir * Math.PI / 4, x = p.x, y = p.y + 6;
+  const at = (t: number, k: number) => [x + Math.cos(t) * RING.rx * k, y + Math.sin(t) * RING.ry * k] as const;
+  c.save(); c.strokeStyle = RING.col; c.fillStyle = RING.col; c.lineWidth = 1;
+  c.globalAlpha = 0.6; c.beginPath(); c.ellipse(x, y, RING.rx, RING.ry, 0, 0, Math.PI * 2); c.stroke();
+  const [tx, ty] = at(a, 1.55), [lx, ly] = at(a - 0.42, 1), [rx, ry] = at(a + 0.42, 1);
+  c.globalAlpha = 0.9; c.beginPath(); c.moveTo(tx, ty); c.lineTo(lx, ly); c.lineTo(rx, ry); c.closePath(); c.fill();
+  c.restore();
+}
 /** 這一格聖徒用哪個動作：影子和本體要同一格（saintAnim 會記移動，一格只能算一次） */
 let saintNow: [string, number, boolean] | null = null;
 /** 還沒點亮的房間：整間壓暗，放了蠟燭的點周圍留一圈亮的 */
@@ -572,6 +587,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   }
   // 腳底的環境陰影（投影之上、角色之下）
   if (G.p.st !== 'ghost') footAO(c, G.p.x, G.p.y + 6, 7);
+  facingRing(c, G.p);
   for (const e of G.enemies) if (e.st !== 'wait' && e.st !== 'hold' && e.st !== 'spawn' && e.hp > 0) {
     const d0 = EDEF[e.t];
     if (d0.fly) footAO(c, e.x, e.y + d0.r, 6, 0.35);
@@ -727,7 +743,6 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       c.strokeStyle = '#ffe08a'; c.lineWidth = 3;
       c.beginPath(); c.arc(p.x, p.y, 11, a - 1.0, a + 1.0); c.stroke();
     }
-    rect(c, p.x + DX[p.dir] * 5 - 1.5, p.y + DY[p.dir] * 5 - 1.5, 3, 3, '#fff3c4');
     c.restore();
   }
   }]);

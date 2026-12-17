@@ -25,7 +25,7 @@ export const VIEW_H = 160;
 
 /** 攝影機：玩家走到離熱區邊緣這麼多像素以內，鏡頭才開始跟隨 */
 /** marginX 是左右、margin 是上下。左右螢幕比較窄，所以早一點開始跟，前方才看得到東西 */
-export const CAM = { margin: 28, marginX: 64, ease: 8 };
+export const CAM = { margin: 28, marginX: 84, ease: 8 }; // marginX：2026-12-17 從 64 改 84，玩家只在畫面中央左右約 ±28 px 內鏡頭不動，比較早開始橫向捲動
 
 export type SizeK = 'S' | 'M' | 'T' | 'L';
 /**
@@ -37,10 +37,11 @@ export type SizeK = 'S' | 'M' | 'T' | 'L';
 /** cost：點亮這間房要幾根蠟燭，也是房間裡蠟燭點的數量（每個點放一根，全部放滿才算點亮） */
 export const SIZES: Record<SizeK, { w: number; h: number; cost: number; base: number; budget: number }> = {
   // 格數含外牆，寬高都是單數：門在正中間佔三格，聖棺放正中間那格，和門對齊。一格 20 px
-  S: { w: 9, h: 7, cost: 1, base: 2, budget: 10 },   // 小 180×140：在熱區裡置中
-  M: { w: 11, h: 7, cost: 2, base: 3, budget: 14 },  // 中 220×140：熱區的寬度
-  T: { w: 9, h: 11, cost: 2, base: 3, budget: 14 },  // 直長 180×220：往熱區下方延伸
-  L: { w: 17, h: 15, cost: 3, base: 5, budget: 22 }, // 大 340×300：比螢幕還寬，鏡頭左右上下都會跟著玩家移動
+  // 2026-12-17 再放大一輪（多一些周旋的空間），中房也比螢幕寬、會左右捲動
+  S: { w: 11, h: 9, cost: 1, base: 2, budget: 10 },  // 小 220×180
+  M: { w: 15, h: 9, cost: 2, base: 3, budget: 14 },  // 中 300×180
+  T: { w: 11, h: 15, cost: 2, base: 3, budget: 14 }, // 直長 220×300：往熱區下方延伸
+  L: { w: 21, h: 19, cost: 3, base: 5, budget: 22 }, // 大 420×380：鏡頭左右上下都會跟著玩家移動
 };
 
 /**
@@ -57,7 +58,8 @@ export const HEAL = 2; // 愛心／燭火道具各補一格
 
 export const PLAYER = {
   speed: 62,
-  radius: 5,
+  radius: 5, // 推擠、撞牆
+  hurt: 9,   // 受擊範圍（2026-12-17 跟著 sprite 寬度放大，原本和 radius 一樣是 5）
   dashSpeed: 190, // × dashTime ≈ 27 像素，不到兩格
   dashTime: 0.14,
   dashCd: 0.45,
@@ -184,6 +186,12 @@ export const massOf = (t: EType) => EDEF[t].still ? Infinity : EDEF[t].mass ?? E
 export const BODY = { chargeMass: 4, playerPush: 110 };
 /** 身體半徑：被打、推擠、撞到人或聖棺時用的大小（撞牆和走路一律用 r） */
 export const bodyR = (t: EType) => EDEF[t].body ?? EDEF[t].r;
+/**
+ * 受擊範圍（2026-12-17）：被玩家打到、自己出手時量距離的起點。跟著 sprite 的寬度，比推擠用的身體（bodyR）大；
+ * 敵人的攻擊距離從自己的受擊範圍邊緣量到目標的受擊範圍邊緣，所以雙方會站開一點。沒寫的（色塊敵人）＝身體＋2
+ */
+export const HURT: Partial<Record<EType, number>> = { grunt: 9, spitter: 9, bomber: 9, bat: 9, defiler: 14 };
+export const hurtR = (t: EType) => HURT[t] ?? bodyR(t) + 2;
 export const atkKind = (t: EType): AtkKind => EDEF[t].atk ?? (EDEF[t].shot > 0 ? 'shot' : 'melee');
 
 /**

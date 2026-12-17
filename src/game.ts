@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, AIM, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE, SHARD, shardDrop } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, hurtR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, AIM, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE, SHARD, shardDrop } from './config';
 import { hasSprite, animOf, facingOf } from './sprites';
 import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from './gore';
 import { input, layout } from './input';
@@ -664,7 +664,7 @@ function strikeHits(e: Enemy, x: number, y: number, r: number): boolean {
   if (k === 'charge') return along > -r && along <= d.charge!.dist + r && perp <= d.r + r;
   // 跳段子彈出手時只是出現在槍口，真正的威脅在它跳的時候（見 projNear）
   if (d.shot > 0) return along > 0 && along <= (!beat.on ? PROJ_SPEED * d.shot : e.hop ? 8 : beamEnd(e).len) + r && perp <= 5 + r;
-  return along > -r && along <= d.reach + r && perp <= d.wid / 2 + r;
+  return along > -r && along <= d.reach + hurtR(e.t) + r && perp <= d.wid / 2 + r; // 從自己的受擊範圍邊緣量起
 }
 
 /** 敵人預告的最後一小段：這時候按 B 就是精準 */
@@ -683,13 +683,13 @@ export const projNear = (b: Proj) => {
 };
 
 /** 機器人用：現在按 B 會不會算精準（不會動到子彈） */
-export const threatened = () => G.enemies.some(e => inWindow(e) && strikeHits(e, G.p.x, G.p.y, PLAYER.radius + 2)) || G.projs.some(projNear);
+export const threatened = () => G.enemies.some(e => inWindow(e) && strikeHits(e, G.p.x, G.p.y, PLAYER.hurt + 2)) || G.projs.some(projNear);
 
 /** 現在按 B 算不算精準：有敵人的預告走到最後一小段而且會打到玩家，或有子彈快打到 */
 function threatNow(): boolean {
   const p = G.p;
   let hit = false;
-  for (const e of G.enemies) if (inWindow(e) && strikeHits(e, p.x, p.y, PLAYER.radius + 2)) hit = true;
+  for (const e of G.enemies) if (inWindow(e) && strikeHits(e, p.x, p.y, PLAYER.hurt + 2)) hit = true;
   // 用精準 B 接下的子彈直接消失
   const before = G.projs.length;
   G.projs = G.projs.filter(b => !projNear(b));
@@ -749,7 +749,7 @@ const B_KITS: Record<BKind, {
       let hits = 0;
       for (const e of G.enemies) {
         const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
-        if (d > c.counterReach + bodyR(e.t)) continue;
+        if (d > c.counterReach + hurtR(e.t)) continue;
         if (d > 8 && (dx * ux + dy * uy) / d < 0.2) continue;
         killKind = GORE.counter; if (damageEnemy(e, c.counterDmg, dx / d, dy / d, 150, 0.8)) hits++; killKind = GORE.other;
       }
@@ -919,7 +919,7 @@ function autoAim(sw: Swing) {
   for (const e of G.enemies) {
     if (e.hp <= 0 || e.st === 'hold' || e.st === 'wait' || e.st === 'spawn') continue;
     const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
-    if (d > sw.reach * G.mods.reach + bodyR(e.t) + AIM.slack) continue;
+    if (d > sw.reach * G.mods.reach + hurtR(e.t) + AIM.slack) continue;
     const a = Math.atan2(dy, dx);
     for (const off of backs) {
       const diff = angDiff(a, base + off);
@@ -947,7 +947,7 @@ function applySwing(step: number, spin?: Swing) {
   for (const e of G.enemies) {
     const dx = e.x - p.x, dy = e.y - p.y;
     const d = Math.hypot(dx, dy) || 1;
-    if (d > sw.reach * G.mods.reach + bodyR(e.t)) continue;
+    if (d > sw.reach * G.mods.reach + hurtR(e.t)) continue;
     if (!inArc(sw, dx, dy, d)) continue;
     const dmg = (step >= 3 ? Math.max(1, sw.dmg + G.mods.heavy) : sw.dmg) // 收尾、重擊、突刺
       + (beat.on && step >= 3 ? beat.bonus + (step === 4 ? BEAT.heavyAdd : 0) : 0)
@@ -1175,7 +1175,7 @@ function strike(e: Enemy): boolean {
     const end = beamEnd(e);
     let len = end.len, hit = end.hit;
     const rx = G.p.x - e.x, ry = G.p.y - e.y, m = Math.hypot(ux, uy), along = (rx * ux + ry * uy) / m, perp = Math.abs(rx * uy - ry * ux) / m;
-    if (along > 0 && along <= len + PLAYER.radius && perp < PLAYER.radius + 3 && hurtPlayer(dmg, e.x, e.y, push)) { len = along; hit = ''; }
+    if (along > 0 && along <= len + PLAYER.hurt && perp < PLAYER.hurt + 1 && hurtPlayer(dmg, e.x, e.y, push)) { len = along; hit = ''; }
     const ca = Math.cos(e.dir * Math.PI / 4), sa = Math.sin(e.dir * Math.PI / 4);
     addFx('slash', e.x + ca * len / 2, e.y + sa * len / 2, 0.14, len / 2, '#d8ffd0', e.dir); sfx.swing();
     if (G.screen === 'play' && hit === 'coffin') { if (e.aim === 'c') hurtCoffin(cd); else { addFx('spark', e.x + ca * len, e.y + sa * len, 0.15, 5, '#cfc9ba'); sfx.step(); } }
@@ -1210,7 +1210,7 @@ function strike(e: Enemy): boolean {
     addFx('ring', x, y, 0.3, L.radius, d.col); sfx.heavy();
     // 從落點中心往外推；剛好站在正中央就往遠離投擲者的方向推
     const mid = Math.hypot(G.p.x - x, G.p.y - y) < 5;
-    if (Math.hypot(G.p.x - x, G.p.y - y) <= L.radius + PLAYER.radius) hurtPlayer(dmg, mid ? e.x : x, mid ? e.y : y, push);
+    if (Math.hypot(G.p.x - x, G.p.y - y) <= L.radius + PLAYER.hurt) hurtPlayer(dmg, mid ? e.x : x, mid ? e.y : y, push);
     if (G.screen === 'play' && Math.hypot(c.x - x, c.y - y) <= L.radius + COFFIN_R) hurtCoffin(cd);
     breakIn(x - L.radius, y - L.radius, x + L.radius, y + L.radius, (bx, by) => Math.hypot(bx - x, by - y) <= L.radius + 4);
     if (L.pool > 0) G.pools.push({ x, y, r: L.radius, life: L.pool, tick: L.tick, tt: L.tick, dmg, col: d.col });
@@ -1223,7 +1223,7 @@ function strike(e: Enemy): boolean {
   }
   const inBox = (tx: number, ty: number, tr: number) => strikeHits(e, tx, ty, tr);
   addFx('slash', e.x + ux * d.reach / 2, e.y + uy * d.reach / 2, 0.12, d.reach / 2, '#ffd0c0', e.dir);
-  if (inBox(G.p.x, G.p.y, PLAYER.radius)) hurtPlayer(dmg, e.x, e.y, push);
+  if (inBox(G.p.x, G.p.y, PLAYER.hurt)) hurtPlayer(dmg, e.x, e.y, push);
   if (G.screen === 'play' && inBox(c.x, c.y, COFFIN_R)) hurtCoffin(cd);
   // 敵人的攻擊也會打壞掩體
   breakIn(e.x - d.reach - 8, e.y - d.reach - 8, e.x + d.reach + 8, e.y + d.reach + 8, (x, y) => inBox(x, y, 6));
@@ -1365,7 +1365,7 @@ function updateEnemies(dt: number) {
       if (inCoffin(nx, ny, bodyR(e.t), cx, cy)) { hurtCoffin(coffinDmg(e.t, e.aim === 'c')); stop = true; }
       else if (blocked(room, nx, ny, d.r - 1, d.fly)) { breakIn(nx - d.r - 2, ny - d.r - 2, nx + d.r + 2, ny + d.r + 2, () => true); stop = true; }
       else { e.x = nx; e.y = ny; }
-      if (!e.hit && Math.hypot(p.x - e.x, p.y - e.y) < bodyR(e.t) + PLAYER.radius + 1) { e.hit = true; hurtPlayer(dmg, e.x - ux * 8, e.y - uy * 8, d.push ?? 0); }
+      if (!e.hit && Math.hypot(p.x - e.x, p.y - e.y) < hurtR(e.t) + PLAYER.hurt - 2) { e.hit = true; hurtPlayer(dmg, e.x - ux * 8, e.y - uy * 8, d.push ?? 0); }
       e.tm -= dt;
       if (stop || e.tm <= 0) { e.st = 'recover'; e.tm = d.rec; if (stop) { G.shake = Math.max(G.shake, 0.1); addFx('spark', nx, ny, 0.2, 8, '#fff'); } }
     } else if (e.st === 'recover') {
@@ -1374,7 +1374,7 @@ function updateEnemies(dt: number) {
       if (e.thP > d.thP) e.thP = Math.max(d.thP, e.thP - THREAT.decay * dt);
       const onPlayer = e.thP >= e.thC; // 仇恨高的那邊就是目標
       e.aim = onPlayer ? 'p' : 'c';
-      const tx = onPlayer ? p.x : cx, ty = onPlayer ? p.y : cy, tr = onPlayer ? PLAYER.radius : COFFIN_R;
+      const tx = onPlayer ? p.x : cx, ty = onPlayer ? p.y : cy, tr = onPlayer ? PLAYER.hurt : COFFIN_R;
       const dx = tx - e.x, dy = ty - e.y, dist = Math.hypot(dx, dy) || 1;
       const kind = atkKind(e.t);
       const ang = Math.atan2(dy, dx);
@@ -1401,7 +1401,7 @@ function updateEnemies(dt: number) {
           // 只能朝八方向射：走到「和目標對齊在八方向線上」的那個位置
           step8(e, tx - DX[sn] * dist - e.x, ty - DY[sn] * dist - e.y, spd, dt);
         } else if (e.cd <= 0) { e.dir = sn; startWind(e); }
-      } else if (dist <= d.reach * 0.75 + tr && clearLine(room, e.x, e.y, tx, ty, 0, true, true)) {
+      } else if (dist <= d.reach * 0.75 + hurtR(e.t) + tr && clearLine(room, e.x, e.y, tx, ty, 0, true, true)) {
         e.dir = snap8(dx, dy); startWind(e);
       } else moveToward(e, tx, ty, spd, dt);
     }
@@ -1463,7 +1463,7 @@ function hopProj(b: Proj): boolean {
       if (b.cd > 0) hurtCoffin(b.cd); else { addFx('spark', b.x, b.y, 0.15, 5, '#cfc9ba'); sfx.step(); }
       return false;
     }
-    if (!tested && Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) {
+    if (!tested && Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.hurt + 1) {
       tested = true;
       if (hurtPlayer(b.dmg, b.x - b.vx, b.y - b.vy, b.push ?? 0)) return false;
     }
@@ -1488,7 +1488,7 @@ function updateProjs(dt: number) {
       return false;
     }
     // 來源取子彈後方的一點，這樣推開是順著子彈飛的方向、拉近是往射手那邊
-    if (Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.radius + 3) return !hurtPlayer(b.dmg, b.x - b.vx, b.y - b.vy, b.push ?? 0);
+    if (Math.hypot(b.x - G.p.x, b.y - G.p.y) < PLAYER.hurt + 1) return !hurtPlayer(b.dmg, b.x - b.vx, b.y - b.vy, b.push ?? 0);
     return true;
   });
   // 地上的持續傷害區：站在裡面每隔一段時間受傷一次

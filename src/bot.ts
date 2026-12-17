@@ -7,7 +7,7 @@
 // 主選單的「自動駕駛」就是開它（不開無敵）。
 
 import { G, saint, cur, cpos, update, hooks, simRoom, threatened, pickWave, coffinMax, COFFIN_R } from './game';
-import { EDEF, bodyR, SIZES, PLAYER_HP, type EType, type SizeK } from './config';
+import { EDEF, bodyR, hurtR, SIZES, PLAYER_HP, type EType, type SizeK } from './config';
 import { settings } from './settings';
 import { beat, BEAT } from './beat';
 import { setBot, endFrame } from './input';
@@ -100,12 +100,12 @@ function brain(): [number, boolean, boolean] {
   }
   // 照拍子出招
   const g = Math.floor(beat.t / BEAT.grid);
-  const reach = sd.swings[1].reach * G.mods.reach + bodyR(tg.t);
+  const reach = sd.swings[1].reach * G.mods.reach + hurtR(tg.t);
   if (g !== st.lastGrid) {
     st.lastGrid = g;
     if (st.wait > 0) st.wait--;
     st.idle++;
-    const crowd = live.filter(e => Math.hypot(e.x - p.x, e.y - p.y) <= sd.swings[3]!.reach * G.mods.reach + bodyR(e.t)).length;
+    const crowd = live.filter(e => Math.hypot(e.x - p.x, e.y - p.y) <= sd.swings[3]!.reach * G.mods.reach + hurtR(e.t)).length;
     const ready = bot.style === 'rush' || p.step > 0 || crowd >= Math.min(bot.gather, live.length) || st.idle > 16;
     if (st.wait <= 0 && d <= reach && ready && (p.st === 'idle' || p.st === 'swing')) {
       st.idle = 0;
