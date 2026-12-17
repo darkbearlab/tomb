@@ -1,7 +1,7 @@
 import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
 import { STORY, ENDING, TUT_HINTS } from './story';
 import { tilesReady, drawGround, wallRows, drawDoor, spr, type WallRow } from './tiles';
-import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf } from './sprites';
+import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, hasSaint, drawSaint } from './sprites';
 import { drawDecals, drawDeaths } from './gore';
 import type { Enemy } from './game';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
@@ -79,6 +79,23 @@ function drawPop(c: Ctx) {
 
 // ───────────── 節拍試作：跟著拍子動 ─────────────
 /** 以腳底為準往下沉：最低點就是拍點。drop 是會飛的敵人整隻往下掉幾像素。畫完要 c.restore() */
+/** 聖徒 sprite 現在該畫哪一格：揮劍依進度換格（命中那一刻剛好是砍到底那格），正手、反手交替；移動中播走路，站著停在第一格 */
+let lastPX = 0, lastPY = 0, moveT = 0;
+function saintAnim(p: typeof G.p): [string, number, boolean] {
+  const moved = Math.hypot(p.x - lastPX, p.y - lastPY) > 0.05; lastPX = p.x; lastPY = p.y;
+  if (moved) moveT = performance.now();
+  if (p.st === 'swing') {
+    const sw = saint().swings[p.step]!, k = Math.min(1, p.t / sw.dur), h = Math.min(0.9, sw.hit / sw.dur);
+    const back = p.step % 2 === 0, n = back ? 6 : 5; // 正手 5 格、反手 6 格，第 3 格（2）是砍到底
+    const f = k < h ? Math.floor(k / h * 2) : 2 + Math.floor((k - h) / (1 - h) * (n - 2));
+    const cx = Math.cos(p.aim), right = Math.abs(cx) < 0.2 ? facingOf(p) : faceRight(p, cx);
+    return [back ? 'back' : 'fore', Math.min(n - 1, f), right];
+  }
+  const right = faceRight(p, DX[p.dir]);
+  if (p.st === 'charge') return ['fore', 0, right];
+  if (performance.now() - moveT < 80) return ['walk', Math.floor(performance.now() / 150) % 4, right];
+  return ['walk', 0, right];
+}
 function pushSink(c: Ctx, x: number, foot: number, depth: number, shift = 0, drop = 0) {
   c.save();
   if (!beat.on || beat.vis <= 0) return;
@@ -672,7 +689,9 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     // 聖人倒下：慢慢往一側倒，之後的敗北畫面也維持躺著
     const k = Math.min(1, fin.t / (FINISH.lose * 0.75)), e = k * k * (3 - 2 * k);
     c.save(); c.translate(p.x, p.y + 6); c.rotate(e * Math.PI / 2 * (DX[p.dir] < 0 ? 1 : -1));
-    rect(c, -5, -12, 10, 12, fin.t < 0.12 ? '#fff' : saint().col); c.restore();
+    if (hasSaint(saint().id)) drawSaint(c, saint().id, 'walk', 0, 0, 0, facingOf(p), fin.t < 0.12 ? 'white' : undefined);
+    else rect(c, -5, -12, 10, 12, fin.t < 0.12 ? '#fff' : saint().col);
+    c.restore();
   } else if (!blink || fin) {
     pushSink(c, p.x, p.y + 6, 0.3);
     const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : p.st === 'stagger' ? '#6b6680' : saint().col;
@@ -681,7 +700,8 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, p.x - 8, p.y - 9, 16, 18, '#e0a0ff'); c.globalAlpha = 1;
     }
     if (p.st === 'ghost') c.globalAlpha = 0.45;
-    rect(c, p.x - 5, p.y - 6, 10, 12, col);
+    if (hasSaint(saint().id)) { const [an, f, right] = saintAnim(p); drawSaint(c, saint().id, an, f, p.x, p.y + 6, right, p.cueT > 0 ? 'white' : p.st === 'stagger' ? 'gray' : undefined); }
+    else rect(c, p.x - 5, p.y - 6, 10, 12, col);
     c.globalAlpha = 1;
     if (p.st === 'ghost') { c.strokeStyle = '#e0a0ff'; c.lineWidth = 1; c.strokeRect(p.x - 7.5, p.y - 8.5, 15, 17); }
     if (p.st === 'guard') { // 盾：擋得住面向的方向和左右各一格

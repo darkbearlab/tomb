@@ -1,0 +1,7 @@
+{"name": "guard", "body": 34, "colors": 24,
+ "sheets": {
+  "walk": ["C:/claude_project/_googleApi/nanoBanana/out/tomb_maiden_swordup_20261217_130045/maiden_swordup_1.png", ["w0","w1","w2","w3"], "w0"],
+  "combo": ["C:/claude_project/_googleApi/nanoBanana/out/tomb_maiden_combo7_20261217_142148/maiden_combo7_1.png", ["O8","O10","O15","O24","S8","S10","S17"], "O24"],
+  "add": ["C:/claude_project/_googleApi/nanoBanana/out/tomb_maiden_add5_20261217_142801/maiden_add5_2.png", ["O6","O9","S6","S12","S15"], "S15"]
+ },
+ "anims": {"walk": ["w0","w1","w2","w3"], "ready": ["O24"], "fore": ["O6","O8","O9","O10","O15"], "back": ["S6","S8","S10","S12","S15","S17"]}}
