@@ -11,6 +11,7 @@ export const settings = {
   vol: 1,   // 音量 0～1
   stats: true, // 記錄戰鬥統計（設定裡可以關）
   auto: false, // 自動駕駛（主選單的開關；不讀回來，重新開遊戲一定是關的）
+  steps: false, // 試作：敵人一拍走一步、不上下沉（主選單的開關，會記住）
   // 按鈕位置：相對於預設位置的位移（遊戲像素）
   pos: { pad: { x: 0, y: 0 }, A: { x: 0, y: 0 }, B: { x: 0, y: 0 } } as Record<BtnKey, Off>,
 };
@@ -22,6 +23,7 @@ try {
   if (s && typeof s.btn === 'number') settings.btn = clamp(s.btn, BTN_MIN, BTN_MAX);
   if (s && typeof s.vol === 'number') settings.vol = clamp(s.vol, 0, 1);
   if (s && typeof s.stats === 'boolean') settings.stats = s.stats;
+  if (s && typeof s.steps === 'boolean') settings.steps = s.steps;
   for (const k of ['pad', 'A', 'B'] as BtnKey[]) {
     const o = s?.pos?.[k];
     if (o && Number.isFinite(o.x) && Number.isFinite(o.y)) settings.pos[k] = { x: o.x, y: o.y };

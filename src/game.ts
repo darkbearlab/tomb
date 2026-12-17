@@ -19,7 +19,7 @@ import {
   saintDef, coffinDef, BKind, BCFG, AURA,
   type Swing,
 } from './relics';
-import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL } from './beat';
+import { beat, BEAT, beatReset, beatTick, beatPress, beatJudge, beatLand, beatPlan, RHYTHM, BEAT_POOL, stepPulse } from './beat';
 
 export type Screen = 'stats' | 'title' | 'beat' | 'saint' | 'coffin' | 'play' | 'pause' | 'layout' | 'map' | 'relics' | 'clear' | 'dying' | 'over' | 'win' | 'revive' | 'story' | 'tutend';
 export type Phase = 'intro' | 'combat' | 'prep';
@@ -274,6 +274,7 @@ export const titleItems = () => [
   ...(hasSaved(BEAT_KEY) ? [{ id: 'beatResume', label: '繼續' }, { id: 'beat', label: '重新開始' }] : [{ id: 'beat', label: '開始' }]),
   { id: 'tut', label: '教學' },
   { id: 'auto', label: `自動駕駛：${settings.auto ? '開' : '關'}` },
+  { id: 'steps', label: `敵人踩拍：${settings.steps ? '開' : '關'}` },
   // 封存的正式模式
   ...(!CLASSIC ? [] : G.hasSave ? [{ id: 'resume', label: '舊版：繼續' }, { id: 'new', label: '舊版：重新開始' }] : [{ id: 'new', label: '舊版（無節拍）' }]),
 ];
@@ -1321,7 +1322,9 @@ function updateEnemies(dt: number) {
     if (e.st === 'wait') { e.tm -= dt; if (e.tm <= 0) e.st = 'enter'; continue; }
     if (e.st === 'spawn') { e.tm -= dt; if (e.tm <= 0) e.st = 'chase'; continue; }
     const inAura = Math.hypot(e.x - cx, e.y - cy) < auraR();
-    const spd = d.spd * (inAura ? auraSlow() : 1);
+    // 試作「敵人踩拍」：戰鬥中走路的速度集中在每拍落地前（平均不變），會飛的照舊
+    const stepK = beat.on && settings.steps && G.phase === 'combat' && !d.fly ? stepPulse(RHYTHM[e.t]?.phase ?? 0) : 1;
+    const spd = d.spd * (inAura ? auraSlow() : 1) * stepK;
     // 焚香聖棺：光環內的敵人每隔一段時間受傷
     if (inAura && coffin().aura === 'burn') {
       e.bt += dt;
@@ -1822,6 +1825,7 @@ export function update(dt: number) {
       if (id === 'resume') resume();
       else if (id === 'beatResume') { setBeat(true); setSaveDisabled(TEST.on); resume(); }
       else if (id === 'tut') { setBeat(true); startTutorial(); }
+      else if (id === 'steps') { settings.steps = !settings.steps; saveSettings(); sfx.cue(); }
       else if (id === 'auto') { settings.auto = !settings.auto; hooks.auto?.(settings.auto); sfx.cue(); }
       else { setBeat(id === 'beat'); setSaveDisabled(TEST.on); g.story = 0; go(id === 'beat' ? 'story' : 'saint'); }
     }

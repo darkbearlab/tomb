@@ -12,7 +12,7 @@ import { T_WALL, T_BREAK, T_PIT, T_LAVA, T_VOID, tileCenter } from './layout';
 import { MAX_RELICS, relicDef, relicText, SAINTS, COFFINS, BCFG, AURA } from './relics';
 import { settings } from './settings';
 import { statsBook, summary } from './stats';
-import { beat, BEAT, CHARTS, sink, sway, stretch, RHYTHM } from './beat';
+import { beat, BEAT, CHARTS, sink, sway, stretch, RHYTHM, beatPhase } from './beat';
 import { Dir4, desecration, carryRoutes, canFastTravel } from './map';
 
 type Ctx = CanvasRenderingContext2D;
@@ -90,10 +90,20 @@ function spriteShadow(c: Ctx, e: Enemy, kx: number, ky: number, amt: number) {
   c.save(); c.globalAlpha = 0.3; c.fillStyle = '#08060e'; c.beginPath(); c.ellipse(x, y, 5, 1.6, 0, 0, Math.PI * 2); c.fill(); c.restore(); // 腳下接地的一小團
 }
 /** 還沒點亮的房間：整間壓暗，放了蠟燭的點周圍留一圈亮的 */
+// 先畫在小畫布上：整片壓暗再挖掉每一圈（圈和圈重疊的地方也是亮的；以前用 evenodd，重疊處會變回暗的）
+let shadeCv: HTMLCanvasElement | null = null, shadeKey = '';
 function unlitShade(c: Ctx, room: ReturnType<typeof cur>, rw: number, rh: number) {
-  c.save(); c.beginPath(); c.rect(0, -TILE, rw, rh + TILE);
-  for (const t of room.lamps.filter((_, i) => room.lampOn[i])) { const q = tileCenter(t); c.moveTo(q.x + (LAMP_GLOW + 0.5) * TILE, q.y); c.arc(q.x, q.y, (LAMP_GLOW + 0.5) * TILE, 0, Math.PI * 2, true); }
-  c.fillStyle = 'rgba(14,12,28,0.45)'; c.fill('evenodd'); c.restore();
+  const h = rh + TILE, key = `${room.id},${rw},${rh},${room.lamps.join(';')},${room.lampOn.join()}`;
+  if (!shadeCv || shadeKey !== key) {
+    shadeCv ??= document.createElement('canvas');
+    shadeCv.width = rw; shadeCv.height = h; shadeKey = key;
+    const x = shadeCv.getContext('2d')!;
+    x.fillStyle = 'rgba(14,12,28,0.45)'; x.fillRect(0, 0, rw, h);
+    x.globalCompositeOperation = 'destination-out'; x.beginPath();
+    for (const t of room.lamps.filter((_, i) => room.lampOn[i])) { const q = tileCenter(t), R = (LAMP_GLOW + 0.5) * TILE; x.moveTo(q.x + R, q.y + TILE); x.arc(q.x, q.y + TILE, R, 0, Math.PI * 2); }
+    x.fill(); x.globalCompositeOperation = 'source-over';
+  }
+  c.drawImage(shadeCv, 0, -TILE);
 }
 /** 畫一列牆。地板上的壓暗（沒點亮、節拍的四周壓暗）也要壓在牆上，所以先在小畫布上只壓牆的像素再貼上去 */
 let wallTmp: HTMLCanvasElement | null = null;
@@ -217,6 +227,11 @@ export function render(c: Ctx) {
   }
 
   if (G.bullet > 0) rect(c, 0, 0, W, H, 'rgba(90,170,255,0.10)');
+  // 節拍框：螢幕外圍一圈白框，拍點亮起、很快淡掉（混亂中也抓得到世界節奏）。戰鬥結束後跟著心跳變淡
+  if (beat.on && beat.vis > 0 && G.screen === 'play') {
+    const u = beatPhase(), a = beat.vis * 0.7 * (1 - u) ** 5;
+    if (a > 0.02) { c.globalAlpha = a; const t = 3; rect(c, 0, 0, W, t, '#ffffff'); rect(c, 0, H - t, W, t, '#ffffff'); rect(c, 0, t, t, H - 2 * t, '#ffffff'); rect(c, W - t, t, t, H - 2 * t, '#ffffff'); c.globalAlpha = 1; }
+  }
   drawHud(c);
   if (G.banner.t > 0) {
     const y = vp.y + 36;
@@ -398,7 +413,9 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
   c.globalAlpha = 1;
 
   // 蠟燭點：放了的有燭火，沒放的是空燭台
-  room.lamps.forEach((t, i) => layer.push([tileCenter(t).y + 4, 2, () => {
+  // 燭台和聖泉打完才出現，戰鬥中不畫（免得看起來擋路）
+  const showFix = G.phase === 'prep' || G.mode === 'tut';
+  if (showFix) room.lamps.forEach((t, i) => layer.push([tileCenter(t).y + 4, 2, () => {
     const { x: lx, y: ly } = tileCenter(t);
     if (art) {
       spr(c, room.lampOn[i] ? 'brazier_bowl_lit' : 'brazier_bowl_unlit', lx, ly + TILE / 2);
@@ -412,7 +429,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     } else rect(c, lx - 3, ly - 3, 6, 6, '#2a2733');
   }]));
   // 洗滌點（聖泉）。用過就乾了
-  if (room.font) layer.push([tileCenter(room.fontAt).y + 4, 2, () => {
+  if (room.font && showFix) layer.push([tileCenter(room.fontAt).y + 4, 2, () => {
     const { x: fx, y: fy } = tileCenter(room.fontAt);
     if (art) {
       spr(c, 'font_holy_water', fx, fy + TILE / 2);
@@ -551,7 +568,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
       return;
     }
-    pushSink(c, e.x, e.y + d.r, d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
+    pushSink(c, e.x, e.y + d.r, settings.steps && !d.fly ? 0 : d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
     const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : e.hop ? BEAT.hopCol : d.col;
     const art = hasSprite(e.t);
     if (art) {

@@ -14,6 +14,7 @@ import { setBot, endFrame } from './input';
 import { snap8, DX, DY } from './view';
 import { nextStep, blocked, tileCenter } from './layout';
 import { beginSim, endSim, summary, ATK, type Tally } from './stats';
+import { carryRoutes } from './map';
 
 /**
  * style：rush＝看到就打；kite＝先繞著跑、把敵人聚成一團，攻擊範圍內有 gather 隻以上才出連段
@@ -37,6 +38,17 @@ function pressA(): boolean {
 function outside(): [number, boolean, boolean] {
   const none: [number, boolean, boolean] = [-1, false, false];
   if (G.mode === 'tut') return none;
+  if (G.screen === 'map' && G.mapChoose && G.run) {
+    // 地圖預設游標偏好「還沒去過的房間」，會一直回頭探上面的房間（看起來老往左上跑）。
+    // 自動駕駛改成往最深的地方走：越深越好，一樣深挑近的，再來是沒去過的
+    const run = G.run, routes = carryRoutes(run);
+    let to = -1, bs = 1e9;
+    for (const [id, path] of routes) {
+      const r = run.rooms[id], s = -r.row * 1000 + path.length * 100 + (r.opened ? (r.lit ? 20 : 10) : 0);
+      if (s < bs) { bs = s; to = id; }
+    }
+    if (to >= 0 && G.mapPick?.to !== to) G.mapPick = { to, path: routes.get(to)! };
+  }
   if (G.screen === 'clear' || G.screen === 'map') return [-1, pressA(), false];
   if (G.screen === 'relics') return [-1, false, st.aCool <= 0 && (st.aCool = 33) > 0];
   if (G.screen !== 'play' || G.phase !== 'prep' || G.trans || G.finish) { st.prepT = 0; return none; }

@@ -366,28 +366,54 @@ export function reach(g: string[], sx: number, sy: number): Set<string> {
 
 /** 蠟燭點（往左）和聖泉（往右）依序試的格子，相對聖棺（dx 是往外的距離）。都放不下才放到聖棺上方／下方 */
 const SLOTS: [number, number][] = [[2, 0], [3, 0], [2, -1], [3, -1], [2, 1], [3, 1], [4, 0], [4, -1], [4, 1]];
+/** 燭台和聖泉離聖棺多遠（格，直線距離）：在這一圈裡挑彼此離最遠的格子 */
+const RING = { min: 2.5, max: 4.6 };
 /**
- * 幫房間決定蠟燭點和聖泉放哪一格：蠟燭點一律在聖棺左邊排開，聖泉在右邊（模板裡畫的 L、F 不再使用）。
- * 聖棺四周一圈和這些格子都清成地板。結果只看格局和聖棺位置，所以讀檔時重算也一樣
+ * 幫房間決定蠟燭點和聖泉放哪一格（2026-12-17 改）：散在聖棺周圍一圈，彼此盡量拉開，免得光圈疊在一起、看起來擋路。
+ * 第一個燭台偏左；之後每一個都挑離已選的點最遠的格子，聖泉最後放。只挑走得到的地板。
+ * 這一圈放不下時才退回舊做法（緊貼聖棺左右）。模板裡畫的 L、F 不使用。結果只看格局和聖棺位置，所以讀檔時重算也一樣
  */
 export function placeFixtures(room: Room) {
   const g = room.grid.map(r => [...r]), ih = g.length, iw = g[0].length;
   const cx = room.cx - 1, cy = room.cy - 1, need = lampNeed(room.size, room.row);
   const doors = new Set(forcedClear(iw, ih).map(p => p.join()));
+  const clear = (x: number, y: number) => { if (x >= 0 && y >= 0 && x < iw && y < ih) g[y][x] = T_FLOOR; };
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) clear(cx + dx, cy + dy);
+  const ok = reach(g.map(r => r.join('')), cx, cy);
   const used = new Set<string>([`${cx},${cy}`]);
   const free = (x: number, y: number) => x >= 0 && y >= 0 && x < iw && y < ih && !doors.has(`${x},${y}`) && !used.has(`${x},${y}`);
+  const ring: [number, number][] = [];
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+    const d = Math.hypot(x - cx, y - cy);
+    if (d >= RING.min && d <= RING.max && g[y][x] === T_FLOOR && ok.has(`${x},${y}`) && !doors.has(`${x},${y}`)) ring.push([x, y]);
+  }
+  const chosen: [number, number][] = [];
+  const pick = (first: boolean): [number, number] | null => {
+    let best: [number, number] | null = null, bs = -1e9;
+    for (const [x, y] of ring) {
+      if (!free(x, y)) continue;
+      const sep = chosen.length ? Math.min(...chosen.map(([a, b]) => Math.hypot(x - a, y - b))) : 0;
+      // 第一個偏左、靠近圈的中段；之後以拉開距離為主
+      const s = first ? -(x - cx) * 2 - Math.abs(y - cy) - Math.abs(Math.hypot(x - cx, y - cy) - 3.5) : sep * 10 - Math.abs(Math.hypot(x - cx, y - cy) - 3.5);
+      if (s > bs) { bs = s; best = [x, y]; }
+    }
+    if (best) { used.add(best.join()); chosen.push(best); }
+    return best;
+  };
+  const lamps: [number, number][] = [];
+  for (let i = 0; i < need; i++) { const t = pick(i === 0); if (!t) break; lamps.push(t); }
+  let font = pick(false);
+  // 放不下的退回舊做法：貼著聖棺左右排
   const take = (cands: [number, number][], n: number) => {
     const out: [number, number][] = [];
     for (const [x, y] of cands) { if (out.length >= n) break; if (free(x, y)) { used.add(`${x},${y}`); out.push([x, y]); } }
     return out;
   };
   const side = (k: number) => SLOTS.map(([dx, dy]) => [cx + k * dx, cy + dy] as [number, number]);
-  const lamps = take([...side(-1), [cx, cy - 2], [cx - 1, cy - 2], [cx + 1, cy - 2], ...side(1)], need);
-  const font = take([...side(1), [cx, cy + 2], [cx, cy - 2], ...side(-1)], 1)[0] ?? [cx + 1, cy + 1];
-  // 清出地板：聖棺四周一圈、每個點，以及點和聖棺之間那一格
-  const clear = (x: number, y: number) => { if (x >= 0 && y >= 0 && x < iw && y < ih) g[y][x] = T_FLOOR; };
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) clear(cx + dx, cy + dy);
-  for (const [x, y] of [...lamps, font]) { clear(x, y); clear(x + Math.sign(cx - x), y); }
+  const extra: [number, number][] = [];
+  if (lamps.length < need) for (const t of take([...side(-1), [cx, cy - 2], [cx - 1, cy - 2], [cx + 1, cy - 2], ...side(1)], need - lamps.length)) { lamps.push(t); extra.push(t); }
+  if (!font) { font = take([...side(1), [cx, cy + 2], [cx, cy - 2], ...side(-1)], 1)[0] ?? [cx + 1, cy + 1]; extra.push(font); }
+  for (const [x, y] of extra) { clear(x, y); clear(x + Math.sign(cx - x), y); }
   room.grid = g.map(r => r.join(''));
   room.lamps = lamps.map(([x, y]) => [x + 1, y + 1] as [number, number]);
   room.fontAt = [font[0] + 1, font[1] + 1];

@@ -107,6 +107,15 @@ export const sink = (shift = 0) => {
   const u = beatPhase(shift);
   return beat.vis * (u < 0.5 ? (1 - u * 2) ** 2 : (u * 2 - 1) ** 1.6);
 };
+/**
+ * 試作（主選單「敵人踩拍」）：敵人不上下沉，改成一拍走一步。走路的速度集中在每拍落地前的 STEP.w（拍子的比例），
+ * 落地那一刻停下，平均速度不變（120 BPM 時一步大約一格）。shift 同 beatPhase，反拍的敵人在反拍落腳
+ */
+export const STEP = { w: 0.45 };
+export const stepPulse = (shift = 0) => {
+  const s = (beatPhase(shift) - (1 - STEP.w)) / STEP.w;
+  return s > 0 ? Math.PI / 2 / STEP.w * Math.sin(Math.PI * s) : 0;
+};
 /** 鐘擺的位置（-1～1）：拍點時在盡頭，下一拍換另一邊 */
 export const sway = () => beat.vis * Math.cos(beat.t / (BEAT.grid * BEAT.whole) * Math.PI);
 /** 影子拉長多少（0～1）：拍點最長、半拍最短 */
