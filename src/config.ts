@@ -244,6 +244,12 @@ export const WAVE = {
  * 單獨一間沒點亮的房間最多 1.8，所以欠一間不會被擋，欠兩三間才會 [佔位]
  */
 export const FAST_TRAVEL_DES = 2;
+/**
+ * 褻瀆 = k × Σ √（開了幾回合 × 深度），對每間已開啟、未點亮的房間加總（2026-12-17）。
+ * 一回合 = 抬棺進一次房間。沒點亮的房間放越久越重；剛打開的房間是 0。點亮就整間清掉。
+ * k 用模擬定的：直走到第 13 層約 4（和舊公式差不多），全清約 6。
+ */
+export const DES = { k: 0.264 };
 
 export const CARRY = { steps: 3, stepT: 0.28, stepLen: 7, fade: 0.25 };
 
@@ -264,7 +270,9 @@ export const FINISH = { win: 1.2, lose: 1.5, from: 0.1, to: 0.35 };
 /** 敗北演出：字樣幾秒後開始轉黑、轉黑花多久、全黑後停多久才進結算 */
 export const DEATH = { hold: 1.1, fade: 0.9, black: 0.5 };
 
-export const DROP = { heart: 0.05, flame: 0.07, candle: 0.05, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };
+/** 打怪掉蠟燭的機率隨深度遞減：candle − candleFall × (深度 − 1)，第 13 層約 1.4%（2026-12-17，讓全清不能靠掉落自給自足） */
+export const candleDrop = (row: number) => Math.max(0, DROP.candle - DROP.candleFall * row);
+export const DROP = { heart: 0.05, flame: 0.07, candle: 0.05, candleFall: 0.003, relic: 0.4 /* 每間打完掉聖物的機率 */, crate: 0.25 /* 打壞可破壞物掉蠟燭的機率 */ };
 
 // 聖人的位階：越高階的聖人，佔據他聖墓的殘黨越強（聖人本身強度差不多，差在關卡）
 // budget：每波預算倍率；hp：敵人血量倍率；early：強敵提早幾層出現

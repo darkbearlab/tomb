@@ -1,4 +1,4 @@
-import { SIZES, SizeK, PLAYER_HP, COFFIN_HP, FAST_TRAVEL_DES } from './config';
+import { SIZES, SizeK, PLAYER_HP, COFFIN_HP, FAST_TRAVEL_DES, DES } from './config';
 import { Held, coffinDef } from './relics';
 import { buildLayout, roomTags } from './layout';
 import { SIZES as SZ, WAVE as WV, type RTag } from './config';
@@ -16,6 +16,7 @@ export interface Room {
   size: SizeK;
   doors: Partial<Record<Dir4, number>>;
   opened: boolean;
+  openT?: number; // 第幾回合打開的（褻瀆用）
   lit: boolean;
   looted: boolean;
   items: Item[];
@@ -43,6 +44,7 @@ export interface Run {
   candles: number;
   charge: number;
   tokens: number; // 無敵型的代幣
+  turn?: number;  // 回合數：抬棺進房間一次算一回合
   stats: Stat;    // 這一局累計的戰鬥數據
 }
 
@@ -174,11 +176,12 @@ export function nextDest(run: Run, ids: Iterable<number>, from: number, d: Dir4)
   return best;
 }
 
-/** 褻瀆 = Σ（已開啟但未點亮的房間 × 深度權重）[佔位公式] */
+/** 褻瀆 = k × Σ √（開了幾回合 × 深度），對每間已開啟、未點亮的房間（見 config 的 DES） */
 export function desecration(run: Run): number {
   let s = 0;
-  for (const r of run.rooms) if (r.opened && !r.lit) s += 0.5 + 0.1 * (r.row + 1);
-  return s;
+  const t = run.turn ?? 0;
+  for (const r of run.rooms) if (r.opened && !r.lit) s += Math.sqrt(Math.max(0, t - (r.openT ?? 0)) * (r.row + 1));
+  return DES.k * s;
 }
 
 /** 褻瀆夠低，抬棺才能穿過已點亮的房間（顯示到小數一位，比較也用同樣的精度，免得看起來一樣卻被擋） */

@@ -1,6 +1,6 @@
 import {
   TILE, DEPTH, BREADTH, SIZES, PLAYER, PLAYER_HP, HEAL, COMBO, MIRACLE_NEED,
-  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, AIM, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE } from './config';
+  AURA_R, EDEF, EType, atkKind, massOf, BODY, bodyR, ONLY, type PatternId, PRECISE, THREAT, WAVE, STAGGER, AIM, DROP, CAM, VIEW_H, PROJ_SPEED, CARRY, CLEAR_DELAY, DEATH, FINISH, LAVA, TEST, TESTROOM_KEY, RANK, CLASSIC, TUT, type SizeK, type RTag, COFFIN_DMG, coffinDmg, GORE, candleDrop } from './config';
 import { hasSprite, animOf, facingOf } from './sprites';
 import { spawnDeath, tickDeaths, flushDeaths, type DeathKind, type World } from './gore';
 import { input, layout } from './input';
@@ -391,7 +391,8 @@ export function resume() {
 function enterRoom(to: number, via: Dir4) {
   const run = G.run!;
   run.cur = to;
-  run.rooms[to].opened = true;
+  run.turn = (run.turn ?? 0) + 1;
+  if (!run.rooms[to].opened) { run.rooms[to].opened = true; run.rooms[to].openT = run.turn; }
   resetRoomState();
   placePlayer(via);
   startCombat();
@@ -860,7 +861,7 @@ function damageEnemy(e: Enemy, dmg: number, kx: number, ky: number, kb: number, 
     const { rw, rh } = dims();
     const r = Math.random();
     const t: Item['t'] | null = r < DROP.heart ? 'heart' : r < DROP.heart + DROP.flame ? 'flame'
-      : r < DROP.heart + DROP.flame + DROP.candle ? 'candle' : null;
+      : r < DROP.heart + DROP.flame + candleDrop(cur().row) ? 'candle' : null;
     // 死在坑上方（會飛的敵人）就不掉東西，不然撿不到
     if (t && tileAt(cur(), Math.floor(e.x / TILE), Math.floor(e.y / TILE)) === T_FLOOR)
       cur().items.push({ t, x: clamp(e.x, TILE + 6, rw - TILE - 6), y: clamp(e.y, TILE + 6, rh - TILE - 6) });
