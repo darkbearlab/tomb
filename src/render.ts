@@ -1,7 +1,7 @@
 import { CARRY, DEATH, FINISH, TILE, SIZES, PLAYER, PLAYER_HP, COMBO, MIRACLE_NEED, AURA_R, HEAL, EDEF, PRECISE, PROJ_SPEED, atkKind, LAMP_GLOW, FAST_TRAVEL_DES, RANK, TUT } from './config';
 import { STORY, ENDING, TUT_HINTS } from './story';
 import { tilesReady, drawGround, wallRows, drawDoor, spr, type WallRow } from './tiles';
-import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, hasSaint, drawSaint } from './sprites';
+import { hasSprite, drawSprite, faceRight, facingOf, animOf, frameOf, hasSaint, drawSaint, walkBeat } from './sprites';
 import { drawDecals, drawDeaths } from './gore';
 import type { Enemy } from './game';
 import { view, viewport, DX, DY, clamp as clampN } from './view';
@@ -93,7 +93,7 @@ function saintAnim(p: typeof G.p): [string, number, boolean] {
   }
   const right = faceRight(p, DX[p.dir]);
   if (p.st === 'charge') return ['fore', 0, right];
-  if (performance.now() - moveT < 80) return ['walk', Math.floor(performance.now() / 150) % 4, right];
+  if (performance.now() - moveT < 80) return ['walk', walkBeat(), right];
   return ['walk', 0, right];
 }
 function pushSink(c: Ctx, x: number, foot: number, depth: number, shift = 0, drop = 0) {
@@ -600,7 +600,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
       rect(c, e.x - d.r, e.y + d.r - d.r * 2 * k, d.r * 2, d.r * 2 * k, d.col);
       return;
     }
-    pushSink(c, e.x, e.y + d.r, settings.steps && !d.fly ? 0 : d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
+    pushSink(c, e.x, e.y + d.r, (settings.steps || hasSprite(e.t)) && !d.fly ? 0 : d.fly ? 0.1 : 0.2, RHYTHM[e.t]?.phase ?? 0, d.fly ? 4 : 0); // 反拍的敵人在反拍沉到最低
     const ecol = e.flash > 0 ? '#fff' : e.st === 'stun' ? '#7a7a8a' : e.hop ? BEAT.hopCol : d.col;
     const art = hasSprite(e.t);
     if (art) {
@@ -693,7 +693,7 @@ function drawRoom(c: Ctx, rw: number, rh: number) {
     else rect(c, -5, -12, 10, 12, fin.t < 0.12 ? '#fff' : saint().col);
     c.restore();
   } else if (!blink || fin) {
-    pushSink(c, p.x, p.y + 6, 0.3);
+    pushSink(c, p.x, p.y + 6, hasSaint(saint().id) ? 0 : 0.3); // 有 sprite 的用走路格踩拍，不再上下沉
     const col = p.st === 'dash' ? '#bfe9ff' : p.cueT > 0 ? '#fff' : p.st === 'stagger' ? '#6b6680' : saint().col;
     if (empowered()) { // 強化型態：身上有一圈光
       c.globalAlpha = 0.35 + 0.25 * Math.sin(performance.now() / 80);

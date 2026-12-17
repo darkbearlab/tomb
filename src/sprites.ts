@@ -1,5 +1,6 @@
 // 角色美術：PoseCard 產的 32×32 朝右 sprite，往左時鏡像。`tools/pack_enemy.py` 打包，每列一個動作，腳底在第 30 列
 import type { Enemy } from './game';
+import { beat, BEAT, RHYTHM } from './beat';
 type Ctx = CanvasRenderingContext2D;
 
 export const CELL = 32, FOOT = 30;
@@ -69,7 +70,13 @@ export function animOf(e: Enemy, d: { wind: number; rec: number }): [string, num
   if (e.st === 'windup') return ['attack', at(P.wind, 1 - e.tm / (e.wd ?? d.wind))];
   if (e.st === 'recover') return ['attack', at(P.rec, d.rec - e.tm)];
   if (e.st === 'stun') return ['attack', 0];
-  return ['walk', Math.floor(performance.now() / 150) % 4];
+  return ['walk', e.t === 'bat' ? Math.floor(performance.now() / 150) % 4 : walkBeat(RHYTHM[e.t]?.phase ?? 0)];
+}
+/** 走路四格跟著拍子：兩格一拍，拍點落在第 1、3 格（跨步最開那格）。沒有拍子時照時間播 */
+export function walkBeat(shift = 0) {
+  if (!beat.on || beat.vis <= 0) return Math.floor(performance.now() / 150) % 4;
+  const w = BEAT.grid * BEAT.whole, u = (((beat.t + shift * BEAT.grid) / w) % 2 + 2) % 2;
+  return Math.floor(u * 2) % 4;
 }
 
 /** 畫一格：(x, y) 是腳底，right = 朝右 */
