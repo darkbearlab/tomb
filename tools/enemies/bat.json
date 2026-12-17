@@ -1,0 +1,1 @@
+{"name":"bat","body":32,"colors":12,"cell":44,"flyer":{"files":["C:/claude_project/_googleApi/nanoBanana/out/tomb_bat_frames_20261216_175737/f1.png","C:/claude_project/_googleApi/nanoBanana/out/tomb_bat_frames_20261216_175737/f2.png"],"rows":{"walk":[0,1,0,1],"attack":[0,1,1,0]},"lift":6}}

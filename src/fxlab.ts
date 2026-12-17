@@ -1,6 +1,7 @@
 // 特效試作頁（fxlab.html）：sprite 變形投影、四種死亡效果。和遊戲本體無關，只拿雜兵的 sprite 來試
 export {}; // 當成模組，避免和全域的 frames、top 撞名
-const W = 168, H = 112, CELL = 32, FOOT = 30;
+const W = 168, H = 112;
+let CELL = 48, FOOT = 46; // 雜兵的格子（2026-12-17 改大），載入後依圖的高度（兩列）算
 const cv = document.getElementById('c') as HTMLCanvasElement;
 cv.width = W; cv.height = H;
 const c = cv.getContext('2d')!;
@@ -13,6 +14,7 @@ const frames: Frame[][] = []; // [row][frame]
 const sheet = new Image();
 let ready = false;
 sheet.onload = () => {
+  CELL = sheet.height / 2; FOOT = CELL - 2;
   for (let r = 0; r < sheet.height / CELL; r++) {
     frames.push([]);
     for (let f = 0; f < sheet.width / CELL; f++) {

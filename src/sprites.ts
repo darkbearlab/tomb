@@ -1,11 +1,13 @@
-// 角色美術：PoseCard 產的 32×32 朝右 sprite，往左時鏡像。`tools/pack_enemy.py` 打包，每列一個動作，腳底在第 30 列
+// 角色美術：PoseCard 產的朝右 sprite，往左時鏡像。每列一個動作、正方形格子（大小在 SIZE），腳底在倒數第 2 列。
+// 打包：tools/repack_enemy.py tools/enemies/<種類>.json（舊的 32 px 版是 tools/pack_enemy.py）
 import type { Enemy } from './game';
 import { beat, BEAT, RHYTHM } from './beat';
 type Ctx = CanvasRenderingContext2D;
 
 export const CELL = 32, FOOT = 30;
 /** 體格比較大的敵人用比較大的格子（腳底一樣在倒數第 2 列） */
-const SIZE: Record<string, number> = { defiler: 56 };
+// 格子大小（預設 32）。2026-12-17 世界放大後，雜兵、吐酸者、投彈者、蝙蝠用 tools/repack_enemy.py 重做成和聖徒相近的大小
+const SIZE: Record<string, number> = { defiler: 56, grunt: 48, spitter: 48, bomber: 48, bat: 44 };
 const R2 = { walk: 0, attack: 1 };
 const ROWS: Record<string, Record<string, number>> = Object.fromEntries(['grunt', 'defiler', 'spitter', 'bat', 'bomber'].map(t => [t, R2]));
 const off = new URLSearchParams(location.search).has('blocks');
