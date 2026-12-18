@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>聖墓護棺 特效試作</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; background: #0e0c12; color: #d8d2c4; font: 14px/1.5 system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 10px; }
+  h1 { font-size: 15px; color: #ffe9a8; margin: 4px 0 8px; font-weight: 600; }
+  canvas { width: 100%; image-rendering: pixelated; display: block; border-radius: 6px; touch-action: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; }
+  button { background: #2a2634; color: #e8e2d4; border: 1px solid #3d3850; border-radius: 6px; padding: 8px 12px; font: inherit; }
+  button.on { background: #5a4a2a; border-color: #b08a3a; }
+  .lab { color: #8f897a; font-size: 12px; width: 100%; margin-top: 6px; }
+  p { color: #8f897a; font-size: 12px; margin: 4px 0; }
+</style>
+  <script type="module" crossorigin src="./assets/fxlab-LDK2Jgfn.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-B5Qt9EMX.js">
+</head>
+<body>
+<main>
+  <h1>特效試作：sprite 投影、死亡效果</h1>
+  <canvas id="c"></canvas>
+  <div class="lab">陰影</div>
+  <div class="row" id="shadow"></div>
+  <div class="lab">死亡效果（點按鈕，或直接點畫面上的敵人）</div>
+  <div class="row" id="death"></div>
+  <div class="row"><button id="all">全部一起死</button><button id="revive">全部復活</button><button id="slow">慢動作</button><label>血的顏色 <input type="color" id="blood" value="#8c1218"></label></div>
+  <p>光源是中間的聖棺燭光，會像遊戲裡一樣緩慢擺動；按住畫面拖曳可以移動光源。</p>
+</main>
+</body>
+</html>

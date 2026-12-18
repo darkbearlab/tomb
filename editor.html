@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聖墓護棺 房間編輯器</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #14121a; color: #d8d2c4; font: 14px/1.5 system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  body { display: grid; grid-template-columns: 250px 1fr 320px; grid-template-rows: 44px 1fr; }
+  header { grid-column: 1 / 4; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: #1c1a24; border-bottom: 1px solid #2f2b3a; }
+  header h1 { font-size: 15px; margin: 0; color: #ffe9a8; font-weight: 600; }
+  header .sp { flex: 1; }
+  header a { color: #9fb8e0; text-decoration: none; }
+  aside, section { overflow: auto; padding: 12px; }
+  #left { border-right: 1px solid #2f2b3a; }
+  #right { border-left: 1px solid #2f2b3a; }
+  #mid { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  h2 { font-size: 12px; letter-spacing: .08em; color: #8f897a; margin: 14px 0 6px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  button, select, input[type=text], input[type=number], textarea {
+    font: inherit; color: inherit; background: #26232f; border: 1px solid #3b3748; border-radius: 4px; padding: 4px 9px;
+  }
+  button { cursor: pointer; }
+  button:hover { background: #322e3e; }
+  button.on { background: #5a4a1e; border-color: #c9a84a; color: #ffe9a8; }
+  button.danger:hover { background: #5a2226; }
+  button.go { background: #2c4a2e; border-color: #5fae68; color: #dff5e1; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0; }
+  .list { display: flex; flex-direction: column; gap: 2px; }
+  .item { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+  .item:hover { background: #26232f; }
+  .item.cur { background: #3a3220; color: #ffe9a8; }
+  .item .nm { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item small { color: #8f897a; }
+  .brush { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; }
+  .sw { width: 16px; height: 16px; border-radius: 2px; border: 1px solid #0008; flex: none; }
+  kbd { font: 11px ui-monospace, monospace; background: #0006; border-radius: 3px; padding: 0 4px; color: #8f897a; margin-left: auto; }
+  canvas { background: #0b0a10; border: 1px solid #2f2b3a; cursor: crosshair; image-rendering: pixelated; }
+  #name { width: 220px; }
+  #info { font-size: 13px; }
+  #info .ok { color: #8ae0a0; } #info .warn { color: #ffd27a; } #info .bad { color: #ff8a7a; } #info .tag { display: inline-block; background: #2f2b3a; border-radius: 3px; padding: 0 6px; margin: 0 4px 4px 0; }
+  textarea { width: 100%; height: 150px; font: 12px/1.35 ui-monospace, Consolas, monospace; white-space: pre; }
+  label { display: inline-flex; align-items: center; gap: 4px; }
+  .enemies { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; font-size: 13px; }
+  .hint { color: #8f897a; font-size: 12px; }
+  #msg { color: #8ae0a0; min-height: 1.5em; }
+</style>
+  <script type="module" crossorigin src="./assets/editor-BcFWTUwW.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-B5Qt9EMX.js">
+  <link rel="modulepreload" crossorigin href="./assets/relics-CT5LQrUh.js">
+</head>
+<body>
+<header>
+  <h1>聖墓護棺 房間編輯器</h1>
+  <span class="hint">左鍵畫、右鍵擦成地板、數字鍵 1–9 切筆刷、Ctrl+Z 復原、Ctrl+S 儲存</span>
+  <span class="sp"></span>
+  <a href="./index.html">回到遊戲</a>
+</header>
+
+<aside id="left">
+  <h2>新增空白房間</h2>
+  <div class="row" id="newBtns"></div>
+  <h2>我的模板（存在這台電腦）</h2>
+  <div class="list" id="mine"></div>
+  <p class="hint">打勾＝加入遊戲抽選（只在這台電腦的這個瀏覽器有效）。要收進正式版請用右邊的匯出。</p>
+  <h2>內建模板（點了會開一份副本）</h2>
+  <div class="list" id="builtin"></div>
+</aside>
+
+<section id="mid">
+  <div class="row">
+    <input type="text" id="name" placeholder="模板名稱">
+    <span id="sizeLabel" class="hint"></span>
+    <button id="save">儲存</button>
+    <button id="saveAs">另存新檔</button>
+    <button id="del" class="danger">刪除</button>
+  </div>
+  <canvas id="grid"></canvas>
+  <div class="row">
+    <button id="flipX">左右鏡射</button>
+    <button id="flipY">上下鏡射</button>
+    <button id="clear">全部清成地板</button>
+    <button id="undo">復原</button>
+  </div>
+  <div id="msg"></div>
+</section>
+
+<aside id="right">
+  <h2>筆刷</h2>
+  <div class="list" id="brushes"></div>
+  <h2>檢查</h2>
+  <div id="info"></div>
+  <h2>試玩</h2>
+  <div class="row">
+    <label>聖人 <select id="saint"></select></label>
+    <label>聖棺 <select id="coffin"></select></label>
+  </div>
+  <div class="row"><label>預算 <input type="number" id="budget" min="1" max="60" style="width:70px" placeholder="預設"></label><span class="hint">空白＝照房間大小</span></div>
+  <div class="hint">指定敵人（都不勾＝只出雜兵，因為試玩是深度 1）</div>
+  <div class="enemies" id="enemies"></div>
+  <div class="row"><button id="play" class="go">在新分頁試玩</button></div>
+  <h2>匯出／匯入</h2>
+  <textarea id="io" spellcheck="false"></textarea>
+  <div class="row">
+    <button id="copy">複製</button>
+    <button id="import">從上面的文字匯入</button>
+  </div>
+  <p class="hint">匯出的文字可以直接貼給 Claude 收進正式的模板庫。匯入時貼上同樣格式（一列一行，有沒有引號都可以）。</p>
+</aside>
+
+</body>
+</html>
